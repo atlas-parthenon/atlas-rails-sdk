@@ -71,58 +71,59 @@ If you prefer Rails config over direct initialization, the Railtie also reads
 
 ## Instrumentation
 
-There is no automatic controller, job, or HTTP-client instrumentation yet.
-Wrap the boundary you care about with `AtlasRails.with_span` and emit logs,
-metrics, spans, or exceptions through the top-level API.
+The Railtie auto-instruments Rails requests and `ActiveJob` performs. Once the
+gem is installed and configured, controllers and jobs do not need wrapper code
+just to get root spans and unhandled exception capture.
 
 ```rb
 class OrdersController < ApplicationController
   def create
-    result =
-      AtlasRails.with_span(
-        operation_name: "orders.create",
-        http_method: request.request_method,
-        http_route: "/orders",
-        span_kind: "server",
-        traceparent: request.headers["traceparent"]
-      ) do
-        AtlasRails.capture_log(
-          body_text: "creating order",
-          event_attrs: {
-            order_id: params[:id]
-          }
-        )
+    AtlasRails.capture_log(
+      body_text: "creating order",
+      event_attrs: {
+        order_id: params[:id]
+      }
+    )
 
-        OrderCreator.call(params)
-      end
-
-    render json: result
-  rescue => error
-    AtlasRails.capture_exception(error, operation_name: "orders.create")
-    raise
+    render json: OrderCreator.call(params)
   end
 end
 ```
 
-Job example:
+Custom work inside a request or job can still add child spans:
+
+```rb
+result = AtlasRails.with_span(operation_name: "order_creator.call", span_kind: "internal") do
+  OrderCreator.call(params)
+end
+```
+
+`ActiveJob` performs are auto-instrumented too. The gem serializes the active
+`traceparent` at enqueue time, then restores it when the job runs:
 
 ```rb
 class SyncOrderJob < ApplicationJob
   def perform(order_id)
-    AtlasRails.with_span(
-      operation_name: "orders.sync",
-      span_kind: "consumer"
-    ) do
-      OrderSync.call(order_id)
-    end
+    AtlasRails.capture_log(body_text: "syncing order", event_attrs: { order_id: order_id })
+    OrderSync.call(order_id)
   end
 end
 ```
 
+Use `AtlasRails.capture_exception` when the app rescues and suppresses an
+exception that should still be reported:
+
+```rb
+rescue PaymentGateway::Declined => error
+  AtlasRails.capture_exception(error, event_attrs: { order_id: params[:id] })
+  render json: { error: "declined" }, status: :payment_required
+```
+
 ## Trace Propagation
 
-If the app makes outbound HTTP calls, forward the active span as a W3C
-`traceparent` header:
+Rails requests and ActiveJob performs are automatic. Outbound HTTP clients are
+still manual for now. If the app makes outbound HTTP calls, forward the active
+span as a W3C `traceparent` header:
 
 ```rb
 headers = {}
@@ -156,6 +157,10 @@ AtlasRails.shutdown
   `spanKind`, `durationNs`, and exception, HTTP, or DB context.
 - Active span context uses `ActiveSupport::IsolatedExecutionState` so nested
   Rails work inherits trace metadata automatically.
+- The Railtie installs Rack and ActiveJob hooks so requests and job performs
+  emit root spans without per-controller or per-job wrapper code.
+- ActiveJob serialization carries the active `traceparent` so enqueued jobs
+  continue the current trace when they execute.
 - The gem adds `resourceAttrs.framework = "rails"` by default. App-specific
   attrs can extend or override that through `resource_attrs`.
 
@@ -177,9 +182,9 @@ AtlasRails.shutdown
 
 ## Current Limitation
 
-The gem does not yet auto-instrument Rails controllers, ActiveJob, or Net::HTTP
-for you. Today you need to opt in explicitly at the request, job, or service
-boundary with `with_span`, `start_span`, and `capture_*` calls.
+The gem still does not auto-instrument outbound HTTP clients such as Net::HTTP
+or Faraday. Today request and job roots are automatic, but client spans and
+header propagation beyond that still need explicit instrumentation.
 
 Atlas maintainers should keep transport changes aligned with the installation
 and ingest contract docs in the main Atlas repository.

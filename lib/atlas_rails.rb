@@ -6,6 +6,8 @@ require "atlas_rails/tracing"
 require "atlas_rails/transport"
 require "atlas_rails/lease_manager"
 require "atlas_rails/client"
+require "atlas_rails/rack_middleware"
+require "atlas_rails/active_job_instrumentation"
 
 module AtlasRails
   class << self

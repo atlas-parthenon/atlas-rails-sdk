@@ -31,5 +31,13 @@ module AtlasRails
 
       AtlasRails.configuration = Configuration.from_env(ENV, overrides)
     end
+
+    initializer "atlas_rails.instrumentation", after: "atlas_rails.configure" do |app|
+      app.middleware.use AtlasRails::RackMiddleware
+
+      ActiveSupport.on_load(:active_job) do
+        AtlasRails::ActiveJobInstrumentation.install!(self)
+      end
+    end
   end
 end
