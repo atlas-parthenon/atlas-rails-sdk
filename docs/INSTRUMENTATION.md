@@ -19,11 +19,12 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 - ActiveJob enqueue spans via `ActiveSupport::Notifications`
 - ActionView render spans via `ActiveSupport::Notifications`
 - ActiveRecord SQL spans via `ActiveSupport::Notifications`
+- Net::HTTP client spans via `AtlasRails::HttpClientInstrumentation`
+- Faraday client spans via `AtlasRails::HttpClientInstrumentation`
 
 ## Current Manual Surfaces
 
-- Outbound HTTP spans and `traceparent` propagation for Net::HTTP
-- Outbound HTTP spans and `traceparent` propagation for Faraday
+- Other Ruby HTTP clients beyond Net::HTTP and Faraday
 - Non-Rails background runtimes beyond ActiveJob
 
 ## Design Rules
@@ -31,10 +32,14 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 - Request root spans should start at the top of the Rack stack.
 - Nested Rails work should inherit active context automatically.
 - Controller, view, SQL, and job spans should be emitted without user wrappers.
+- Net::HTTP and Faraday spans should be children of the active span and should
+  inject `traceparent` automatically.
 - Exception handling should prefer Rails-native behavior over broad monkeypatches
   when the framework already exposes the needed seam.
 - Avoid noisy spans for cached or schema-level SQL unless Atlas gains a reason
   to keep them.
+- Atlas transport traffic must stay suppressed so lease exchange and batch
+  upload do not recurse into the SDK's own telemetry.
 
 ## Maintenance
 

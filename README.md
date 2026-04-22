@@ -82,6 +82,7 @@ The Railtie auto-instruments these Rails surfaces:
 - ActionView renders
 - ActiveRecord SQL
 - `ActiveJob` enqueue and perform
+- outbound Net::HTTP and Faraday requests
 
 Once the gem is installed and configured, controllers and jobs do not need
 wrapper code just to get baseline telemetry.
@@ -133,10 +134,12 @@ rescue PaymentGateway::Declined => error
 
 ## Trace Propagation
 
-Inbound Rails requests, controller actions, view renders, SQL, and `ActiveJob`
-work are automatic. Outbound HTTP clients are still manual for now. If the app
-makes outbound HTTP calls, forward the active span as a W3C `traceparent`
-header:
+Inbound Rails requests, controller actions, view renders, SQL, `ActiveJob`,
+Net::HTTP, and Faraday work are automatic.
+
+Net::HTTP and Faraday requests automatically create client spans and inject a
+W3C `traceparent` header. For other HTTP clients, forward the active span
+manually:
 
 ```rb
 headers = {}
@@ -173,8 +176,12 @@ AtlasRails.shutdown
 - The Railtie installs Rack, controller, notification, and ActiveJob hooks so
   requests, controller actions, renders, SQL, enqueues, and performs emit
   spans without per-controller or per-job wrapper code.
+- The Railtie also auto-instruments outbound Net::HTTP and Faraday requests as
+  client spans and injects `traceparent` automatically.
 - ActiveJob serialization carries the active `traceparent` so enqueued jobs
   continue the current trace when they execute.
+- Atlas suppresses auto-instrumentation around its own lease and batch uploads
+  so the SDK does not trace its own ingest traffic.
 - The gem adds `resourceAttrs.framework = "rails"` by default. App-specific
   attrs can extend or override that through `resource_attrs`.
 
@@ -196,9 +203,9 @@ AtlasRails.shutdown
 
 ## Current Limitation
 
-The gem still does not auto-instrument outbound HTTP clients such as Net::HTTP
-or Faraday. Today request and job roots are automatic, but client spans and
-header propagation beyond that still need explicit instrumentation.
+The gem still does not auto-instrument every Ruby HTTP client. Today Net::HTTP
+and Faraday are automatic, but other clients still need explicit
+instrumentation and header propagation.
 
 ## Maintainers
 

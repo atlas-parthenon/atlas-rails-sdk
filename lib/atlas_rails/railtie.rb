@@ -34,6 +34,7 @@ module AtlasRails
 
     initializer "atlas_rails.instrumentation", after: "atlas_rails.configure" do |app|
       app.middleware.insert_before(0, AtlasRails::RackMiddleware)
+      AtlasRails::HttpClientInstrumentation.install!
 
       ActiveSupport.on_load(:action_controller) do
         include AtlasRails::ActionControllerInstrumentation

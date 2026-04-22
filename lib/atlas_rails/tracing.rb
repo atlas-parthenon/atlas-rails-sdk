@@ -58,12 +58,24 @@ module AtlasRails
       ActiveSupport::IsolatedExecutionState[:atlas_rails_active_span_context]
     end
 
+    def instrumentation_suppressed?
+      ActiveSupport::IsolatedExecutionState[:atlas_rails_instrumentation_suppressed] == true
+    end
+
     def with_active_span_context(context)
       previous = active_span_context
       ActiveSupport::IsolatedExecutionState[:atlas_rails_active_span_context] = context
       yield
     ensure
       ActiveSupport::IsolatedExecutionState[:atlas_rails_active_span_context] = previous
+    end
+
+    def with_instrumentation_suppressed
+      previous = instrumentation_suppressed?
+      ActiveSupport::IsolatedExecutionState[:atlas_rails_instrumentation_suppressed] = true
+      yield
+    ensure
+      ActiveSupport::IsolatedExecutionState[:atlas_rails_instrumentation_suppressed] = previous
     end
 
     def valid_hex?(value, length)

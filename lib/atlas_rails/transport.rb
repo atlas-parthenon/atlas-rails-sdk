@@ -62,30 +62,32 @@ module AtlasRails
     private
 
     def request(url, body:, headers:)
-      merged_headers = @headers.merge(headers)
+      AtlasRails::Tracing.with_instrumentation_suppressed do
+        merged_headers = @headers.merge(headers)
 
-      if @http_adapter
-        response =
-          if @http_adapter.respond_to?(:call)
-            @http_adapter.call(
-              url: url,
-              body: body,
-              headers: merged_headers,
-              timeout_ms: @timeout_ms
-            )
-          else
-            @http_adapter.post(
-              url: url,
-              body: body,
-              headers: merged_headers,
-              timeout_ms: @timeout_ms
-            )
-          end
+        if @http_adapter
+          response =
+            if @http_adapter.respond_to?(:call)
+              @http_adapter.call(
+                url: url,
+                body: body,
+                headers: merged_headers,
+                timeout_ms: @timeout_ms
+              )
+            else
+              @http_adapter.post(
+                url: url,
+                body: body,
+                headers: merged_headers,
+                timeout_ms: @timeout_ms
+              )
+            end
 
-        return normalize_response(response)
+          return normalize_response(response)
+        end
+
+        perform_request(url, body: body, headers: merged_headers)
       end
-
-      perform_request(url, body: body, headers: merged_headers)
     end
 
     def perform_request(url, body:, headers:)
