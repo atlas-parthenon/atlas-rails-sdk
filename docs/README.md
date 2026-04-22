@@ -1,6 +1,7 @@
 # Docs
 
 - [Instrumentation](INSTRUMENTATION.md)
+- [Testing](TESTING.md)
 
 The root [README.md](../README.md) is the customer setup guide.
 

@@ -46,6 +46,10 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 - When auto-instrumented surfaces change, update:
   - [README.md](../README.md)
   - [AGENTS.md](../AGENTS.md)
+  - [TESTING.md](TESTING.md)
   - tests under [`test/`](../test)
+- Keep `.github/workflows/smoke.yml` aligned with the real fixture surfaces so
+  request traces, ActiveJob propagation, outbound clients, and raw-table asserts
+  stay covered end to end.
 - Keep ingest transport and receipt-chain behavior aligned with the main Atlas
   repository.
