@@ -23,6 +23,26 @@ module AtlasRails
         begin
           status, headers, body = @app.call(env)
           route = request_route(env, request_path)
+          rescued_exception = rescued_exception(env)
+
+          if rescued_exception && server_error_status?(status)
+            span.record_exception(
+              rescued_exception,
+              event_attrs: request_event_attrs(env),
+              http_method: request_method,
+              http_route: route,
+              http_status_code: status.to_i,
+              operation_name: request_operation_name(env, request_method, route)
+            )
+            AtlasRails.capture_exception(
+              rescued_exception,
+              event_attrs: request_event_attrs(env),
+              http_method: request_method,
+              http_route: route,
+              http_status_code: status.to_i,
+              operation_name: request_operation_name(env, request_method, route)
+            )
+          end
 
           span.finish(
             event_attrs: request_event_attrs(env),
@@ -30,11 +50,11 @@ module AtlasRails
             http_route: route,
             http_status_code: status.to_i,
             operation_name: request_operation_name(env, request_method, route),
-            status_code: status_code_for_response(status)
+            status_code: status_code_for_response(status, rescued_exception)
           )
 
           [status, headers, body]
-        rescue StandardError => error
+        rescue Exception => error
           route = request_route(env, request_path)
           operation_name = request_operation_name(env, request_method, route)
           event_attrs = request_event_attrs(env)
@@ -135,8 +155,19 @@ module AtlasRails
       value.is_a?(String) && !value.strip.empty?
     end
 
-    def status_code_for_response(status)
-      status.to_i >= 500 ? "error" : "ok"
+    def rescued_exception(env)
+      value = env["action_dispatch.exception"]
+      value if value.is_a?(Exception)
+    end
+
+    def server_error_status?(status)
+      status.to_i >= 500
+    end
+
+    def status_code_for_response(status, rescued_exception = nil)
+      return "error" if rescued_exception && server_error_status?(status)
+
+      server_error_status?(status) ? "error" : "ok"
     end
   end
 end

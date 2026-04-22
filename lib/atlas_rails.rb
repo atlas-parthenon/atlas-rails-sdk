@@ -8,6 +8,8 @@ require "atlas_rails/lease_manager"
 require "atlas_rails/client"
 require "atlas_rails/rack_middleware"
 require "atlas_rails/active_job_instrumentation"
+require "atlas_rails/action_controller_instrumentation"
+require "atlas_rails/notifications_instrumentation"
 
 module AtlasRails
   class << self
@@ -94,6 +96,7 @@ module AtlasRails
     def reset!
       @client = nil
       @configuration = nil
+      NotificationsInstrumentation.reset! if defined?(NotificationsInstrumentation)
     end
   end
 end

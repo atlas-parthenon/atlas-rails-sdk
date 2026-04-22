@@ -33,7 +33,7 @@ module AtlasRails
           result = yield
           span.finish(event_attrs: event_attrs, status_code: "ok")
           result
-        rescue StandardError => error
+        rescue Exception => error
           span.record_exception(error, event_attrs: event_attrs, operation_name: operation_name)
           span.finish(
             event_attrs: event_attrs,

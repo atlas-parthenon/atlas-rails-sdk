@@ -4,6 +4,10 @@
 installation-authenticated, lease-based ingest contract used by the Atlas
 server SDKs.
 
+The default integration shape is Datadog-like: install once, configure once,
+and let the gem auto-instrument the common Rails surfaces. Manual spans are
+for custom work, not baseline request wiring.
+
 ## Install
 
 Add the gem to your Rails app:
@@ -71,9 +75,16 @@ If you prefer Rails config over direct initialization, the Railtie also reads
 
 ## Instrumentation
 
-The Railtie auto-instruments Rails requests and `ActiveJob` performs. Once the
-gem is installed and configured, controllers and jobs do not need wrapper code
-just to get root spans and unhandled exception capture.
+The Railtie auto-instruments these Rails surfaces:
+
+- Rack request roots
+- controller actions
+- ActionView renders
+- ActiveRecord SQL
+- `ActiveJob` enqueue and perform
+
+Once the gem is installed and configured, controllers and jobs do not need
+wrapper code just to get baseline telemetry.
 
 ```rb
 class OrdersController < ApplicationController
@@ -90,7 +101,8 @@ class OrdersController < ApplicationController
 end
 ```
 
-Custom work inside a request or job can still add child spans:
+Custom work inside a request, controller action, or job can still add child
+spans:
 
 ```rb
 result = AtlasRails.with_span(operation_name: "order_creator.call", span_kind: "internal") do
@@ -121,9 +133,10 @@ rescue PaymentGateway::Declined => error
 
 ## Trace Propagation
 
-Rails requests and ActiveJob performs are automatic. Outbound HTTP clients are
-still manual for now. If the app makes outbound HTTP calls, forward the active
-span as a W3C `traceparent` header:
+Inbound Rails requests, controller actions, view renders, SQL, and `ActiveJob`
+work are automatic. Outbound HTTP clients are still manual for now. If the app
+makes outbound HTTP calls, forward the active span as a W3C `traceparent`
+header:
 
 ```rb
 headers = {}
@@ -157,8 +170,9 @@ AtlasRails.shutdown
   `spanKind`, `durationNs`, and exception, HTTP, or DB context.
 - Active span context uses `ActiveSupport::IsolatedExecutionState` so nested
   Rails work inherits trace metadata automatically.
-- The Railtie installs Rack and ActiveJob hooks so requests and job performs
-  emit root spans without per-controller or per-job wrapper code.
+- The Railtie installs Rack, controller, notification, and ActiveJob hooks so
+  requests, controller actions, renders, SQL, enqueues, and performs emit
+  spans without per-controller or per-job wrapper code.
 - ActiveJob serialization carries the active `traceparent` so enqueued jobs
   continue the current trace when they execute.
 - The gem adds `resourceAttrs.framework = "rails"` by default. App-specific
@@ -186,5 +200,8 @@ The gem still does not auto-instrument outbound HTTP clients such as Net::HTTP
 or Faraday. Today request and job roots are automatic, but client spans and
 header propagation beyond that still need explicit instrumentation.
 
-Atlas maintainers should keep transport changes aligned with the installation
-and ingest contract docs in the main Atlas repository.
+## Maintainers
+
+Maintainer docs live in [docs/README.md](docs/README.md). Atlas maintainers
+should keep transport changes aligned with the installation and ingest contract
+docs in the main Atlas repository.

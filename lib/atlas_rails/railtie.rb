@@ -33,11 +33,17 @@ module AtlasRails
     end
 
     initializer "atlas_rails.instrumentation", after: "atlas_rails.configure" do |app|
-      app.middleware.use AtlasRails::RackMiddleware
+      app.middleware.insert_before(0, AtlasRails::RackMiddleware)
+
+      ActiveSupport.on_load(:action_controller) do
+        include AtlasRails::ActionControllerInstrumentation
+      end
 
       ActiveSupport.on_load(:active_job) do
         AtlasRails::ActiveJobInstrumentation.install!(self)
       end
+
+      AtlasRails::NotificationsInstrumentation.install!
     end
   end
 end

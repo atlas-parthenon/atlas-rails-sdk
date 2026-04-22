@@ -322,7 +322,7 @@ module AtlasRails
         result = span.run { yield }
         span.finish(status_code: "ok")
         result
-      rescue StandardError => error
+      rescue Exception => error
         span.record_exception(error)
         span.finish(status_code: "error", status_message: error.message)
         raise
@@ -562,7 +562,7 @@ module AtlasRails
     end
 
     def to_error(error)
-      return error if error.is_a?(StandardError)
+      return error if error.is_a?(Exception)
       return StandardError.new(error) if error.is_a?(String)
 
       StandardError.new("Unknown Atlas SDK exception")
