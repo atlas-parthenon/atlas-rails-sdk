@@ -7,6 +7,7 @@ Atlas Rails SDK is the standalone Ruby gem that sends Rails telemetry to Atlas.
 - [README.md](README.md)
 - [docs/README.md](docs/README.md)
 - [docs/INSTRUMENTATION.md](docs/INSTRUMENTATION.md)
+- [docs/TESTING.md](docs/TESTING.md)
 
 ## Working Rules
 
@@ -18,4 +19,5 @@ Atlas Rails SDK is the standalone Ruby gem that sends Rails telemetry to Atlas.
 - Keep manual APIs like `with_span` and `capture_exception` for custom child spans and suppressed exceptions, not baseline integration.
 - When adding outbound client coverage, suppress Atlas's own lease and batch traffic so the SDK never traces itself.
 - When changing instrumented surfaces, update tests and both maintainer docs and customer docs in the same change.
+- Keep the end-to-end smoke in `.github/workflows/smoke.yml` passing alongside the in-repo test suite.
 - Keep Atlas ingest contract semantics aligned with the main Atlas repository.

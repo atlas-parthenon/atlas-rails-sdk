@@ -1,0 +1,142 @@
+name: Smoke
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: atlas
+          POSTGRES_PASSWORD: atlas
+          POSTGRES_USER: atlas
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U atlas -d atlas"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://atlas:atlas@127.0.0.1:15432/atlas
+      NEXT_TELEMETRY_DISABLED: "1"
+      PORT: "3000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          path: atlas
+          repository: atlas-parthenon/atlas
+
+      - uses: actions/checkout@v4
+        with:
+          path: test-rails-observability
+          repository: atlas-parthenon/test-rails-observability
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.33.0 --activate
+
+      - name: Install Atlas dependencies
+        working-directory: atlas
+        run: pnpm install --frozen-lockfile
+
+      - name: Migrate Atlas database
+        working-directory: atlas
+        run: pnpm db:migrate
+
+      - name: Start Atlas web
+        working-directory: atlas
+        run: |
+          pnpm --filter @atlas/web dev > /tmp/atlas-web.log 2>&1 &
+          echo $! > /tmp/atlas-web.pid
+          for _attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health > /tmp/atlas-health.json; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/atlas-web.log
+          exit 1
+
+      - name: Provision observability fixture installation
+        working-directory: atlas
+        run: pnpm fixture:rails:provision -- --fixture rails-observability --base-url http://127.0.0.1:3000 --format env >> "$GITHUB_ENV"
+
+      - name: Configure smoke environment
+        run: |
+          echo "ATLAS_FIXTURE_OUTBOUND_BASE_URL=http://127.0.0.1:4011" >> "$GITHUB_ENV"
+          echo "ATLAS_FIXTURE_JOB_QUEUE_ADAPTER=inline" >> "$GITHUB_ENV"
+          echo "FIXTURE_DATABASE_URL=postgresql://atlas:atlas@127.0.0.1:15432/rails_observability_smoke" >> "$GITHUB_ENV"
+          echo "SMOKE_ID=smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+
+      - name: Install fixture dependencies
+        working-directory: test-rails-observability
+        run: |
+          bundle config set --local local.atlas-rails-sdk "$GITHUB_WORKSPACE"
+          bundle install
+
+      - name: Start observability fixture
+        working-directory: test-rails-observability
+        env:
+          DATABASE_URL: ${{ env.FIXTURE_DATABASE_URL }}
+          PORT: "4011"
+          RAILS_ENV: development
+        run: |
+          bundle exec rails db:prepare
+          bundle exec rails server -b 127.0.0.1 -p 4011 > /tmp/rails-observability.log 2>&1 &
+          echo $! > /tmp/rails-observability.pid
+          for _attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4011/healthz > /tmp/fixture-health.json; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/rails-observability.log
+          exit 1
+
+      - name: Emit request and job telemetry
+        run: |
+          curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:4011/api/telemetry \
+            -H 'content-type: application/json' \
+            --data "{\"bodyText\":\"sdk smoke request\",\"eventAttrs\":{\"scenario\":\"request_faraday\",\"smoke_id\":\"${SMOKE_ID}\"},\"outboundClient\":\"faraday\"}" > /tmp/request-smoke.json
+
+          curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:4011/api/telemetry/job \
+            -H 'content-type: application/json' \
+            --data "{\"bodyText\":\"sdk smoke job\",\"eventAttrs\":{\"scenario\":\"job_net_http\",\"smoke_id\":\"${SMOKE_ID}\"},\"outboundClient\":\"net_http\"}" > /tmp/job-smoke.json
+
+      - name: Assert raw Atlas rows
+        working-directory: atlas
+        run: pnpm fixture:rails:assert -- --fixture rails-observability --installation-id "$ATLAS_INSTALLATION_ID" --smoke-id "$SMOKE_ID"
+
+      - name: Print logs on failure
+        if: failure()
+        run: |
+          test -f /tmp/atlas-web.log && cat /tmp/atlas-web.log
+          test -f /tmp/rails-observability.log && cat /tmp/rails-observability.log
+          test -f /tmp/request-smoke.json && cat /tmp/request-smoke.json
+          test -f /tmp/job-smoke.json && cat /tmp/job-smoke.json
+
+      - name: Stop background servers
+        if: always()
+        run: |
+          test -f /tmp/rails-observability.pid && kill "$(cat /tmp/rails-observability.pid)" || true
+          test -f /tmp/atlas-web.pid && kill "$(cat /tmp/atlas-web.pid)" || true
