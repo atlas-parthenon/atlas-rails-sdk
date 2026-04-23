@@ -96,6 +96,7 @@ jobs:
       - name: Install fixture dependencies
         working-directory: test-rails-observability
         run: |
+          git -C "$GITHUB_WORKSPACE" branch -f main HEAD
           bundle config set --local disable_local_branch_check true
           bundle config set --local disable_local_revision_check true
           bundle config set --local local.atlas-rails-sdk "$GITHUB_WORKSPACE"
