@@ -3,8 +3,6 @@ require "active_support/notifications"
 module AtlasRails
   module NotificationsInstrumentation
     EVENT_NAMES = [
-      "enqueue.active_job",
-      "enqueue_at.active_job",
       "render_collection.action_view",
       "render_partial.action_view",
       "render_template.action_view",
@@ -16,8 +14,6 @@ module AtlasRails
         return if @installed
 
         @subscriptions = []
-        @subscriptions << subscribe("enqueue.active_job") { |*args| handle_enqueue(*args) }
-        @subscriptions << subscribe("enqueue_at.active_job") { |*args| handle_enqueue(*args) }
         @subscriptions << subscribe("render_collection.action_view") { |*args| handle_render(*args) }
         @subscriptions << subscribe("render_partial.action_view") { |*args| handle_render(*args) }
         @subscriptions << subscribe("render_template.action_view") { |*args| handle_render(*args) }
@@ -48,22 +44,6 @@ module AtlasRails
 
       def duration_ns(started_at, finished_at)
         [((finished_at.to_f - started_at.to_f) * 1_000_000_000).to_i, 0].max
-      end
-
-      def handle_enqueue(_name, started_at, finished_at, _id, payload)
-        job = payload[:job]
-        return unless job
-
-        capture_notification_span(
-          event_attrs: job_event_attrs(job).merge(
-            adapter: string_value(job.class.queue_adapter.class.name),
-            scheduled_at: scheduled_at_string(job)
-          ).compact,
-          operation_name: "#{job.class.name}#enqueue",
-          started_at: started_at,
-          finished_at: finished_at,
-          span_kind: "producer"
-        )
       end
 
       def handle_render(name, started_at, finished_at, _id, payload)
@@ -130,17 +110,6 @@ module AtlasRails
         string_value(adapter)&.downcase
       end
 
-      def job_event_attrs(job)
-        {
-          executions: numeric_value(job.executions),
-          job_class: string_value(job.class.name),
-          job_id: string_value(job.job_id),
-          priority: numeric_value(job.priority),
-          provider_job_id: string_value(job.provider_job_id),
-          queue_name: string_value(job.queue_name)
-        }.compact
-      end
-
       def normalize_identifier(value)
         identifier = string_value(value)
         return nil unless identifier
@@ -157,22 +126,11 @@ module AtlasRails
         string_value(path)
       end
 
-      def scheduled_at_string(job)
-        scheduled_at = job.scheduled_at if job.respond_to?(:scheduled_at)
-        return nil unless scheduled_at
-
-        scheduled_at.respond_to?(:utc) ? scheduled_at.utc.iso8601(3) : scheduled_at.to_s
-      end
-
       def string_value(value)
         return nil unless value.is_a?(String)
 
         stripped = value.strip
         stripped.empty? ? nil : stripped
-      end
-
-      def numeric_value(value)
-        value.is_a?(Numeric) ? value : nil
       end
     end
   end

@@ -15,8 +15,7 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 
 - Rack request root spans via `AtlasRails::RackMiddleware`
 - Controller child spans via `AtlasRails::ActionControllerInstrumentation`
-- ActiveJob perform spans via `AtlasRails::ActiveJobInstrumentation`
-- ActiveJob enqueue spans via `ActiveSupport::Notifications`
+- ActiveJob enqueue and perform spans via `AtlasRails::ActiveJobInstrumentation`
 - ActionView render spans via `ActiveSupport::Notifications`
 - ActiveRecord SQL spans via `ActiveSupport::Notifications`
 - Net::HTTP client spans via `AtlasRails::HttpClientInstrumentation`

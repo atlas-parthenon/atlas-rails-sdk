@@ -3,27 +3,6 @@ require "ostruct"
 require "test_helper"
 
 class AtlasRailsNotificationsInstrumentationTest < Minitest::Test
-  class FakeJob
-    attr_reader :executions, :job_id, :priority, :provider_job_id, :queue_name, :scheduled_at
-
-    def self.name
-      "SyncOrderJob"
-    end
-
-    def self.queue_adapter
-      OpenStruct.new(class: OpenStruct.new(name: "InlineAdapter"))
-    end
-
-    def initialize
-      @executions = 1
-      @job_id = "job_123"
-      @priority = 10
-      @provider_job_id = "provider_123"
-      @queue_name = "default"
-      @scheduled_at = Time.utc(2026, 4, 22, 12, 0, 0)
-    end
-  end
-
   def setup
     AtlasRails.reset!
     @calls = []
@@ -79,21 +58,6 @@ class AtlasRailsNotificationsInstrumentationTest < Minitest::Test
     AtlasRails.flush
 
     assert_empty @calls
-  end
-
-  def test_enqueue_notifications_emit_producer_spans
-    AtlasRails.with_span(operation_name: "orders#create", span_kind: "server") do
-      ActiveSupport::Notifications.instrument("enqueue.active_job", job: FakeJob.new) do
-      end
-    end
-    AtlasRails.flush
-
-    batch = decode_batch_body(@calls[1][:body])
-    enqueue_span = batch[:events].find { |event| event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderJob#enqueue" }
-
-    assert_equal "producer", enqueue_span[:spanKind]
-    assert_equal "default", enqueue_span[:eventAttrs][:queue_name]
-    assert_equal "provider_123", enqueue_span[:eventAttrs][:provider_job_id]
   end
 
   private
