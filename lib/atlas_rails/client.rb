@@ -3,6 +3,8 @@ require "thread"
 
 module AtlasRails
   class Client
+    MAX_SEQUENCE_CONFLICT_RETRIES = 5
+
     class ManagedSpan
       attr_reader :context, :operation_name, :parent_span_id, :span_id, :trace_id
 
@@ -201,7 +203,7 @@ module AtlasRails
         }.compact
       )
 
-      flush
+      schedule_flush(immediate: true)
       nil
     end
 
@@ -376,19 +378,21 @@ module AtlasRails
       @state_mutex.synchronize { @queue.size }
     end
 
-    def schedule_flush
+    def schedule_flush(immediate: false)
       pending_policy = @lease_manager.get_pending_policy
-
-      if queue_size >= pending_policy[:max_events]
-        flush
-        return
-      end
+      immediate ||= queue_size >= pending_policy[:max_events]
+      delay_seconds = immediate ? 0 : pending_policy[:flush_interval_ms] / 1_000.0
 
       @state_mutex.synchronize do
-        return if @scheduled_flush_thread&.alive?
+        if @scheduled_flush_thread&.alive?
+          return unless immediate
+
+          @scheduled_flush_thread.kill
+          @scheduled_flush_thread = nil
+        end
 
         @scheduled_flush_thread = Thread.new do
-          sleep(pending_policy[:flush_interval_ms] / 1_000.0)
+          sleep(delay_seconds) if delay_seconds.positive?
           @state_mutex.synchronize do
             @scheduled_flush_thread = nil
           end
@@ -453,7 +457,7 @@ module AtlasRails
             )
             break
           rescue StandardError => error
-            raise unless sequence_conflict?(error) && attempts < 1
+            raise unless sequence_conflict?(error) && attempts < MAX_SEQUENCE_CONFLICT_RETRIES
 
             attempts += 1
             @state_mutex.synchronize do

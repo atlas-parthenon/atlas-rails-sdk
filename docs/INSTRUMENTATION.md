@@ -41,6 +41,8 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
   to keep them.
 - Atlas transport traffic must stay suppressed so lease exchange and batch
   upload do not recurse into the SDK's own telemetry.
+- Automatic instrumentation must be best-effort. Atlas delivery failures should
+  be visible to operators but must not fail the host request or job path.
 
 ## Maintenance
 

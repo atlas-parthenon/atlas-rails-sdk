@@ -59,7 +59,9 @@ class AtlasRailsClientTest < Minitest::Test
     )
 
     client.capture_log(body_text: "one")
+    client.instance_variable_get(:@scheduled_flush_thread)&.join
     client.capture_log(body_text: "two")
+    client.instance_variable_get(:@scheduled_flush_thread)&.join
     client.flush
 
     assert_equal 3, @calls.length
@@ -118,6 +120,192 @@ class AtlasRailsClientTest < Minitest::Test
     client.shutdown
 
     assert_equal 1, batch_count
+  end
+
+  def test_capture_exception_does_not_raise_when_background_flush_fails
+    client = AtlasRails::Client.new(
+      base_url: "http://atlas.test",
+      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
+        if url.end_with?("/api/ingest/session")
+          {
+            body: JSON.generate(
+              batch: {
+                compression: "gzip",
+                flushIntervalMs: 5_000,
+                maxBytes: 262_144,
+                maxEvents: 200
+              },
+              expiresAt: "2999-01-01T00:00:00.000Z",
+              highestContiguousSequence: 0,
+              ingestUrl: "http://atlas.test/api/ingest/batches",
+              leaseToken: "atlas_lease_live",
+              sampling: {
+                defaultRate: 1
+              }
+            ),
+            status: 200
+          }
+        else
+          raise StandardError, "Atlas request timed out after 5000ms"
+        end
+      end,
+      installation_id: "inst_789",
+      installation_secret: "atlas_sec_live",
+      service_name: "checkout-api"
+    )
+
+    assert_nil client.capture_exception(StandardError.new("payment timeout"))
+
+    flush_thread = client.instance_variable_get(:@scheduled_flush_thread)
+    flush_thread&.join
+
+    assert_equal 1, client.send(:queue_size)
+  end
+
+  def test_queue_threshold_flushes_in_background_without_raising
+    client = AtlasRails::Client.new(
+      base_url: "http://atlas.test",
+      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
+        if url.end_with?("/api/ingest/session")
+          {
+            body: JSON.generate(
+              batch: {
+                compression: "gzip",
+                flushIntervalMs: 5_000,
+                maxBytes: 262_144,
+                maxEvents: 1
+              },
+              expiresAt: "2999-01-01T00:00:00.000Z",
+              highestContiguousSequence: 0,
+              ingestUrl: "http://atlas.test/api/ingest/batches",
+              leaseToken: "atlas_lease_live",
+              sampling: {
+                defaultRate: 1
+              }
+            ),
+            status: 200
+          }
+        else
+          raise StandardError, "Sequence already exists with a different batch hash"
+        end
+      end,
+      installation_id: "inst_789",
+      installation_secret: "atlas_sec_live",
+      max_batch_events: 1,
+      service_name: "checkout-api"
+    )
+
+    assert_nil client.capture_log(body_text: "threshold event")
+
+    flush_thread = client.instance_variable_get(:@scheduled_flush_thread)
+    flush_thread&.join
+
+    assert_equal 1, client.send(:queue_size)
+  end
+
+  def test_sequence_conflicts_retry_until_a_new_chain_head_is_available
+    session_responses = [
+      {
+        batch: {
+          compression: "gzip",
+          flushIntervalMs: 2_000,
+          maxBytes: 262_144,
+          maxEvents: 200
+        },
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        highestContiguousSequence: 0,
+        ingestUrl: "http://atlas.test/api/ingest/batches",
+        leaseToken: "atlas_lease_first",
+        sampling: {
+          defaultRate: 1
+        }
+      },
+      {
+        batch: {
+          compression: "gzip",
+          flushIntervalMs: 2_000,
+          maxBytes: 262_144,
+          maxEvents: 200
+        },
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        highestContiguousSequence: 7,
+        ingestUrl: "http://atlas.test/api/ingest/batches",
+        lastBatchHash: "sha256:head",
+        leaseToken: "atlas_lease_second",
+        sampling: {
+          defaultRate: 1
+        }
+      },
+      {
+        batch: {
+          compression: "gzip",
+          flushIntervalMs: 2_000,
+          maxBytes: 262_144,
+          maxEvents: 200
+        },
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        highestContiguousSequence: 8,
+        ingestUrl: "http://atlas.test/api/ingest/batches",
+        lastBatchHash: "sha256:next-head",
+        leaseToken: "atlas_lease_third",
+        sampling: {
+          defaultRate: 1
+        }
+      }
+    ]
+    attempted_sequences = []
+
+    client = AtlasRails::Client.new(
+      base_url: "http://atlas.test",
+      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
+        if url.end_with?("/api/ingest/session")
+          session = session_responses.shift
+          refute_nil session
+
+          {
+            body: JSON.generate(session),
+            status: 200
+          }
+        else
+          batch = decode_batch_body(body)
+          attempted_sequences << batch[:sequence]
+
+          if attempted_sequences.length < 3
+            {
+              body: JSON.generate(
+                accepted: false,
+                error: "Sequence already exists with a different batch hash",
+                highestContiguousSequence: batch[:sequence],
+                insertedEvents: 0,
+                insertedMetrics: 0,
+                sequence: batch[:sequence]
+              ),
+              status: 409
+            }
+          else
+            {
+              body: JSON.generate(
+                accepted: true,
+                decision: "accepted",
+                highestContiguousSequence: batch[:sequence],
+                insertedEvents: batch[:events].length,
+                insertedMetrics: 0,
+                sequence: batch[:sequence]
+              ),
+              status: 200
+            }
+          end
+        end
+      end,
+      installation_id: "inst_retry",
+      installation_secret: "atlas_sec_retry",
+      service_name: "checkout-api"
+    )
+
+    client.capture_log(body_text: "retry me")
+    client.flush
+
+    assert_equal [1, 8, 9], attempted_sequences
   end
 
   def test_capture_metric_uses_same_batch_transport
