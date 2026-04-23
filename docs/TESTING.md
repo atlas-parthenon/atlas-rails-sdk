@@ -49,3 +49,8 @@ It then:
 5. verifies recent raw rows through Atlas’s assertion script
 
 That workflow is the main guardrail for end-to-end Rails ingest behavior.
+
+The workflow uses a Bundler local override to point the fixture app at the
+current SDK checkout, so it disables Bundler's local branch and revision checks
+for that install step. The fixture Gemfile tracks `main`, but CI needs to prove
+the pull request branch before it is merged.
