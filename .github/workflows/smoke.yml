@@ -84,7 +84,7 @@ jobs:
 
       - name: Provision observability fixture installation
         working-directory: atlas
-        run: pnpm fixture:rails:provision -- --fixture rails-observability --base-url http://127.0.0.1:3000 --format env >> "$GITHUB_ENV"
+        run: pnpm exec tsx ./scripts/provision-rails-fixture.ts --fixture rails-observability --base-url http://127.0.0.1:3000 --format env >> "$GITHUB_ENV"
 
       - name: Configure smoke environment
         run: |
