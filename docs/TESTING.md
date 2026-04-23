@@ -35,6 +35,11 @@ pnpm --dir ../atlas fixture:rails:assert -- --fixture rails-observability --inst
 - `atlas-parthenon/atlas`
 - `atlas-parthenon/test-rails-observability`
 
+That workflow needs a repo secret named `ATLAS_PRIVATE_REPO_READ_TOKEN` with
+fine-grained read access to the sibling private repositories. Without it,
+GitHub falls back to the workflow `github.token`, which cannot read those
+private checkouts.
+
 It then:
 
 1. boots Atlas against Postgres
