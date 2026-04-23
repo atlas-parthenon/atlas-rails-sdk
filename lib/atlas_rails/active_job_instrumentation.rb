@@ -9,10 +9,27 @@ module AtlasRails
 
       base.instance_variable_set(:@atlas_rails_active_job_instrumented, true)
       base.prepend(JobExtensions) unless base < JobExtensions
+      base.around_enqueue do |job, block|
+        AtlasRails::ActiveJobInstrumentation.with_enqueue_span(job) do
+          block.call
+        end
+      end
       base.around_perform do |job, block|
         AtlasRails::ActiveJobInstrumentation.with_span(job) do
           block.call
         end
+      end
+    end
+
+    def with_enqueue_span(job)
+      return yield unless AtlasRails.configured?
+
+      AtlasRails.with_span(
+        event_attrs: enqueue_event_attrs(job),
+        operation_name: enqueue_operation_name(job),
+        span_kind: "producer"
+      ) do
+        yield
       end
     end
 
@@ -67,13 +84,42 @@ module AtlasRails
       }.compact
     end
 
+    def enqueue_event_attrs(job)
+      job_event_attrs(job).merge(
+        adapter: queue_adapter_name(job),
+        scheduled_at: scheduled_at_string(job)
+      ).compact
+    end
+
     def job_operation_name(job)
       job_class = class_name(job)
       present_string?(job_class) ? "#{job_class}#perform" : "ActiveJob#perform"
     end
 
+    def enqueue_operation_name(job)
+      job_class = class_name(job)
+      present_string?(job_class) ? "#{job_class}#enqueue" : "ActiveJob#enqueue"
+    end
+
     def class_name(job)
       job.class.name
+    end
+
+    def queue_adapter_name(job)
+      return nil unless job.class.respond_to?(:queue_adapter)
+
+      adapter = job.class.queue_adapter
+      class_name = adapter&.class&.name
+      present_string?(class_name) ? class_name : nil
+    end
+
+    def scheduled_at_string(job)
+      return nil unless job.respond_to?(:scheduled_at)
+
+      scheduled_at = job.scheduled_at
+      return nil unless scheduled_at
+
+      scheduled_at.respond_to?(:utc) ? scheduled_at.utc.iso8601(3) : scheduled_at.to_s
     end
 
     def string_value(object, method_name)

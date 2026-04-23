@@ -81,6 +81,62 @@ class AtlasRailsActiveJobInstrumentationTest < Minitest::Test
     assert_equal span_event[:spanId], log_event[:spanId]
   end
 
+  def test_install_registers_enqueue_and_perform_callbacks
+    base = Class.new do
+      class << self
+        attr_reader :enqueue_callback, :perform_callback
+
+        def around_enqueue(&block)
+          @enqueue_callback = block
+        end
+
+        def around_perform(&block)
+          @perform_callback = block
+        end
+      end
+    end
+
+    AtlasRails::ActiveJobInstrumentation.install!(base)
+
+    refute_nil base.enqueue_callback
+    refute_nil base.perform_callback
+  end
+
+  def test_enqueue_wrapper_emits_producer_and_nested_consumer_spans
+    job = build_job
+
+    AtlasRails.with_span(operation_name: "orders#create", span_kind: "server") do
+      AtlasRails::ActiveJobInstrumentation.with_enqueue_span(job) do
+        AtlasRails::ActiveJobInstrumentation.with_span(job) do
+          AtlasRails.capture_log(body_text: "inside enqueued job")
+        end
+      end
+    end
+    AtlasRails.flush
+
+    batch = decode_batch_body(@calls[1][:body])
+    enqueue_span =
+      batch[:events].find do |event|
+        event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderJob#enqueue"
+      end
+    perform_span =
+      batch[:events].find do |event|
+        event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderJob#perform"
+      end
+    log_event =
+      batch[:events].find do |event|
+        event[:signalType] == "log_record" && event[:bodyText] == "inside enqueued job"
+      end
+
+    assert_equal "producer", enqueue_span[:spanKind]
+    assert_equal "critical", enqueue_span[:eventAttrs][:queue_name]
+    assert_equal "consumer", perform_span[:spanKind]
+    assert_equal enqueue_span[:traceId], perform_span[:traceId]
+    assert_equal enqueue_span[:spanId], perform_span[:parentSpanId]
+    assert_equal perform_span[:traceId], log_event[:traceId]
+    assert_equal perform_span[:spanId], log_event[:spanId]
+  end
+
   def test_active_job_wrapper_captures_unhandled_exceptions
     job = build_job
 
