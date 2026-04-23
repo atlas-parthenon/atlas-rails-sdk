@@ -50,6 +50,11 @@ It then:
    the finished request and job spans
 
 That workflow is the main guardrail for end-to-end Rails ingest behavior.
+It also caches Atlas’s pnpm store and the fixture app’s Bundler path, so repeat
+smoke runs should avoid full cold installs unless the lockfiles or gemspec
+change.
+The Atlas install is also scoped to the root package plus `@atlas/web` and its
+dependency closure instead of the full monorepo.
 
 The workflow uses a Bundler local override to point the fixture app at the
 current SDK checkout, so it disables Bundler's local branch and revision checks

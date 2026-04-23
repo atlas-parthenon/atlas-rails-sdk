@@ -49,6 +49,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
+          cache: pnpm
+          cache-dependency-path: atlas/pnpm-lock.yaml
           node-version: "22"
 
       - uses: ruby/setup-ruby@v1
@@ -62,7 +64,7 @@ jobs:
 
       - name: Install Atlas dependencies
         working-directory: atlas
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline --filter . --filter @atlas/web...
 
       - name: Migrate Atlas database
         working-directory: atlas
@@ -93,6 +95,13 @@ jobs:
           echo "FIXTURE_DATABASE_URL=postgresql://atlas:atlas@127.0.0.1:15432/rails_observability_smoke" >> "$GITHUB_ENV"
           echo "SMOKE_ID=smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
+      - uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-rails-observability-bundle-${{ hashFiles('Gemfile.lock', 'atlas-rails-sdk.gemspec', 'test-rails-observability/Gemfile.lock') }}
+          path: test-rails-observability/vendor/bundle
+          restore-keys: |
+            ${{ runner.os }}-rails-observability-bundle-
+
       - name: Install fixture dependencies
         working-directory: test-rails-observability
         run: |
@@ -100,7 +109,8 @@ jobs:
           bundle config set --local disable_local_branch_check true
           bundle config set --local disable_local_revision_check true
           bundle config set --local local.atlas-rails-sdk "$GITHUB_WORKSPACE"
-          bundle install
+          bundle config set --local path vendor/bundle
+          bundle install --jobs 4 --retry 3
 
       - name: Start observability fixture
         working-directory: test-rails-observability
