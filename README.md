@@ -82,6 +82,7 @@ The Railtie auto-instruments these Rails surfaces:
 - ActionView renders
 - ActiveRecord SQL
 - `ActiveJob` enqueue and perform
+- native Sidekiq enqueue and perform
 - outbound Net::HTTP and Faraday requests
 
 Once the gem is installed and configured, controllers and jobs do not need
@@ -135,7 +136,7 @@ rescue PaymentGateway::Declined => error
 ## Trace Propagation
 
 Inbound Rails requests, controller actions, view renders, SQL, `ActiveJob`,
-Net::HTTP, and Faraday work are automatic.
+native Sidekiq workers, Net::HTTP, and Faraday work are automatic.
 
 Net::HTTP and Faraday requests automatically create client spans and inject a
 W3C `traceparent` header. For other HTTP clients, forward the active span
@@ -176,6 +177,9 @@ AtlasRails.shutdown
 - The Railtie installs Rack, controller, notification, and ActiveJob hooks so
   requests, controller actions, renders, SQL, enqueues, and performs emit
   spans without per-controller or per-job wrapper code.
+- If Sidekiq is loaded, the Railtie also adds client and server middleware so
+  non-ActiveJob Sidekiq workers emit producer and consumer spans without
+  touching worker code.
 - The Railtie also auto-instruments outbound Net::HTTP and Faraday requests as
   client spans and injects `traceparent` automatically.
 - ActiveJob serialization carries the active `traceparent` so enqueued jobs
