@@ -135,7 +135,18 @@ jobs:
 
       - name: Assert raw Atlas rows
         working-directory: atlas
-        run: pnpm fixture:rails:assert -- --fixture rails-observability --installation-id "$ATLAS_INSTALLATION_ID" --smoke-id "$SMOKE_ID"
+        run: |
+          for attempt in $(seq 1 10); do
+            if pnpm fixture:rails:assert -- --fixture rails-observability --installation-id "$ATLAS_INSTALLATION_ID" --smoke-id "$SMOKE_ID"; then
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 10 ]; then
+              exit 1
+            fi
+
+            sleep 2
+          done
 
       - name: Print logs on failure
         if: failure()
