@@ -46,7 +46,8 @@ It then:
 2. provisions a Rails fixture installation through the Atlas helper
 3. runs the observability fixture against the current SDK checkout
 4. sends one Faraday request-path smoke and one ActiveJob Net::HTTP smoke
-5. verifies recent raw rows through Atlas’s assertion script
+5. retries Atlas’s raw-row assertion until the SDK’s scheduled flush has pushed
+   the finished request and job spans
 
 That workflow is the main guardrail for end-to-end Rails ingest behavior.
 
