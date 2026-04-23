@@ -47,6 +47,10 @@ jobs:
           repository: atlas-parthenon/test-rails-observability
           token: ${{ secrets.ATLAS_PRIVATE_REPO_READ_TOKEN || github.token }}
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
       - uses: actions/setup-node@v4
         with:
           cache: pnpm
@@ -56,11 +60,6 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
-
-      - name: Enable pnpm
-        run: |
-          corepack enable
-          corepack prepare pnpm@10.33.0 --activate
 
       - name: Install Atlas dependencies
         working-directory: atlas
