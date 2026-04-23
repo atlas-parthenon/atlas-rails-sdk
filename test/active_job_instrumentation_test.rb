@@ -148,6 +148,7 @@ class AtlasRailsActiveJobInstrumentationTest < Minitest::Test
       end
 
     assert_equal "job failed", error.message
+    AtlasRails.flush
 
     batch = decode_batch_body(@calls[1][:body])
     exception_event = batch[:events].find { |event| event[:signalType] == "log_record" }

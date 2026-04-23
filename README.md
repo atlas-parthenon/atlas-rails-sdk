@@ -152,8 +152,10 @@ end
 
 ## Shutdown
 
-Long-lived web processes can rely on scheduled flushing plus exception-triggered
-flushes. Short-lived scripts, jobs, or one-off tasks should flush before exit:
+Long-lived web processes can rely on scheduled flushing plus immediate
+background flushes after exception capture. Atlas delivery is best-effort on
+the request and job path, so transport failures do not raise back into the host
+app. Short-lived scripts, jobs, or one-off tasks should flush before exit:
 
 ```rb
 AtlasRails.flush
@@ -186,6 +188,9 @@ AtlasRails.shutdown
   continue the current trace when they execute.
 - Atlas suppresses auto-instrumentation around its own lease and batch uploads
   so the SDK does not trace its own ingest traffic.
+- Automatic request, controller, job, and worker instrumentation never blocks
+  the host app on Atlas delivery. Explicit `flush` and `shutdown` calls still
+  surface transport failures so scripts and operators can detect them.
 - The gem adds `resourceAttrs.framework = "rails"` by default. App-specific
   attrs can extend or override that through `resource_attrs`.
 
