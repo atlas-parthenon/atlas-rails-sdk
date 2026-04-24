@@ -5,21 +5,17 @@ module AtlasRails
     }.freeze
 
     REQUIRED_ENV_VAR_NAMES = [
-      "ATLAS_INGEST_BASE_URL",
-      "ATLAS_INSTALLATION_ID",
-      "ATLAS_INSTALLATION_SECRET"
+      "ATLAS_COLLECTOR_URL"
     ].freeze
 
     attr_accessor(
-      :base_url,
       :commit_sha,
+      :collector_url,
       :deployment_environment,
       :enabled,
       :flush_interval_ms,
       :headers,
       :http_adapter,
-      :installation_id,
-      :installation_secret,
       :max_batch_bytes,
       :max_batch_events,
       :release_version,
@@ -36,13 +32,10 @@ module AtlasRails
     def self.from_env(env = ENV, overrides = {})
       configuration = new
 
-      configuration.base_url =
-        read_string(overrides[:base_url]) || read_string(env["ATLAS_INGEST_BASE_URL"])
-      configuration.installation_id =
-        read_string(overrides[:installation_id]) || read_string(env["ATLAS_INSTALLATION_ID"])
-      configuration.installation_secret =
-        read_string(overrides[:installation_secret]) ||
-        read_string(env["ATLAS_INSTALLATION_SECRET"])
+      configuration.collector_url =
+        read_string(overrides[:collector_url]) ||
+        read_string(env["ATLAS_COLLECTOR_URL"]) ||
+        read_string(env["ATLAS_FIXTURE_COLLECTOR_URL"])
       configuration.service_name =
         read_string(overrides[:service_name]) ||
         read_string(env["ATLAS_SERVICE_NAME"]) ||
@@ -104,16 +97,7 @@ module AtlasRails
     end
 
     def missing_env_vars
-      missing = REQUIRED_ENV_VAR_NAMES.select do |name|
-        case name
-        when "ATLAS_INGEST_BASE_URL"
-          !present_string?(base_url)
-        when "ATLAS_INSTALLATION_ID"
-          !present_string?(installation_id)
-        else
-          !present_string?(installation_secret)
-        end
-      end
+      missing = REQUIRED_ENV_VAR_NAMES.select { !present_string?(collector_url) }
 
       missing << "ATLAS_SERVICE_NAME" unless present_string?(service_name)
       missing
@@ -129,14 +113,12 @@ module AtlasRails
       end
 
       {
-        base_url: String(base_url),
         commit_sha: commit_sha,
+        collector_url: String(collector_url),
         deployment_environment: deployment_environment,
         flush_interval_ms: flush_interval_ms,
         headers: copy_hash(headers) || {},
         http_adapter: http_adapter,
-        installation_id: String(installation_id),
-        installation_secret: String(installation_secret),
         max_batch_bytes: max_batch_bytes,
         max_batch_events: max_batch_events,
         release_version: release_version,

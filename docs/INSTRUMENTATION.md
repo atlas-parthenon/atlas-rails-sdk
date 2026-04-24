@@ -39,8 +39,8 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
   when the framework already exposes the needed seam.
 - Avoid noisy spans for cached or schema-level SQL unless Atlas gains a reason
   to keep them.
-- Atlas transport traffic must stay suppressed so lease exchange and batch
-  upload do not recurse into the SDK's own telemetry.
+- Atlas transport traffic must stay suppressed so collector delivery does not
+  recurse into the SDK's own telemetry.
 - Automatic instrumentation must be best-effort. Atlas delivery failures should
   be visible to operators but must not fail the host request or job path.
 
@@ -54,5 +54,5 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 - Keep `.github/workflows/smoke.yml` aligned with the real fixture surfaces so
   request traces, ActiveJob propagation, outbound clients, and raw-table asserts
   stay covered end to end.
-- Keep ingest transport and receipt-chain behavior aligned with the main Atlas
-  repository.
+- Keep collector delivery and the collector-to-Atlas receipt-chain behavior
+  aligned with the main Atlas repository.

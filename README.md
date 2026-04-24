@@ -1,8 +1,10 @@
 # Atlas Rails SDK
 
-`atlas-rails-sdk` sends Rails telemetry to Atlas through the same
-installation-authenticated, lease-based ingest contract used by the Atlas
-server SDKs.
+`atlas-rails-sdk` sends Rails telemetry to a local Atlas collector.
+
+The collector owns the Atlas installation credentials, lease exchange, ordered
+batch uploads, and receipt-chain semantics. The Rails app only needs to know
+how to reach the collector.
 
 The default integration shape is Datadog-like: install once, configure once,
 and let the gem auto-instrument the common Rails surfaces. Manual spans are
@@ -24,13 +26,10 @@ bundle install
 
 ## Configure
 
-Create one Atlas SDK installation for the Rails service, then add these env
-vars to the app:
+Add these env vars to the Rails app:
 
 ```sh
-ATLAS_INGEST_BASE_URL=https://atlas.example.com
-ATLAS_INSTALLATION_ID=inst_...
-ATLAS_INSTALLATION_SECRET=atlasins_...
+ATLAS_COLLECTOR_URL=http://127.0.0.1:4319
 ATLAS_SERVICE_NAME=checkout-api
 ATLAS_DEPLOYMENT_ENVIRONMENT=production
 ```
@@ -47,9 +46,13 @@ ATLAS_COMMIT_SHA=abc123def456
 
 With those env vars present, the SDK can boot without an initializer.
 
-`ATLAS_INGEST_BASE_URL` is still required because the gem has to know which
-Atlas deployment should receive `POST /api/ingest/session`. A Rails process has
-no implicit current Atlas origin.
+The collector process, not the Rails app, holds:
+
+```sh
+ATLAS_INGEST_BASE_URL=https://atlas.example.com
+ATLAS_INSTALLATION_ID=inst_...
+ATLAS_INSTALLATION_SECRET=atlasins_...
+```
 
 ## Optional Initializer
 
@@ -164,12 +167,10 @@ AtlasRails.shutdown
 
 ## Runtime Contract
 
-- The SDK exchanges `installationId` and `installationSecret` for a lease at
-  `POST /api/ingest/session`.
-- Events are buffered in memory, grouped into ordered batches, gzip-compressed
-  by default, and sent to the lease-provided ingest URL.
-- Each batch carries `sequence`, `prevBatchHash`, and `batchHash` so retries are
-  idempotent and Atlas can validate the receipt chain.
+- The SDK buffers Atlas-native envelopes in memory and posts them to
+  `POST /v1/events` on the configured collector.
+- Explicit `flush` and `shutdown` calls also trigger the collector
+  `POST /v1/flush` route so short-lived processes can wait for delivery.
 - `capture_exception` serializes Ruby exceptions into Atlas exception fields and
   sends them through the same batched transport.
 - Span APIs emit `trace_span` events with `traceId`, `spanId`, `parentSpanId`,
@@ -186,8 +187,8 @@ AtlasRails.shutdown
   client spans and injects `traceparent` automatically.
 - ActiveJob serialization carries the active `traceparent` so enqueued jobs
   continue the current trace when they execute.
-- Atlas suppresses auto-instrumentation around its own lease and batch uploads
-  so the SDK does not trace its own ingest traffic.
+- Atlas suppresses auto-instrumentation around collector traffic so the SDK
+  does not trace its own ingest transport.
 - Automatic request, controller, job, and worker instrumentation never blocks
   the host app on Atlas delivery. Explicit `flush` and `shutdown` calls still
   surface transport failures so scripts and operators can detect them.
@@ -219,5 +220,5 @@ instrumentation and header propagation.
 ## Maintainers
 
 Maintainer docs live in [docs/README.md](docs/README.md). Atlas maintainers
-should keep transport changes aligned with the installation and ingest contract
-docs in the main Atlas repository.
+should keep collector-to-Atlas transport changes aligned with the installation
+and ingest contract docs in the main Atlas repository.
