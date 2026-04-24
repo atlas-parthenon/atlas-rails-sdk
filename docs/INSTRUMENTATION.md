@@ -19,13 +19,13 @@ Atlas Rails SDK should behave more like Datadog than Sentry by default.
 - Sidekiq enqueue and perform spans via `AtlasRails::SidekiqInstrumentation`
 - ActionView render spans via `ActiveSupport::Notifications`
 - ActiveRecord SQL spans via `ActiveSupport::Notifications`
+- Redis command spans via `AtlasRails::RedisInstrumentation`
 - Net::HTTP client spans via `AtlasRails::HttpClientInstrumentation`
 - Faraday client spans via `AtlasRails::HttpClientInstrumentation`
 
 ## Current Manual Surfaces
 
 - Other Ruby HTTP clients beyond Net::HTTP and Faraday
-- Redis command instrumentation
 - gRPC instrumentation
 
 ## Design Rules
