@@ -63,6 +63,3 @@ current SDK checkout, so it disables Bundler's local branch and revision checks
 for that install step and creates a local `main` ref at the checkout commit.
 The fixture Gemfile tracks `main`, but CI needs to prove the pull request
 branch before it is merged.
-
-Until the collector cutover lands in Atlas `main`, this smoke workflow checks
-out the Atlas branch that contains `@atlas/collector`.
