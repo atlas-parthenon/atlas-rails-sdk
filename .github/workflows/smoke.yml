@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: atlas
-          ref: main
+          ref: apostolos/local_collector_cutover
           repository: atlas-parthenon/atlas
           token: ${{ secrets.ATLAS_PRIVATE_REPO_READ_TOKEN || github.token }}
 
@@ -63,7 +63,7 @@ jobs:
 
       - name: Install Atlas dependencies
         working-directory: atlas
-        run: pnpm install --frozen-lockfile --prefer-offline --filter . --filter @atlas/web...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter . --filter @atlas/web... --filter @atlas/collector...
 
       - name: Migrate Atlas database
         working-directory: atlas
@@ -89,10 +89,28 @@ jobs:
 
       - name: Configure smoke environment
         run: |
+          echo "ATLAS_COLLECTOR_URL=http://127.0.0.1:4319" >> "$GITHUB_ENV"
           echo "ATLAS_FIXTURE_OUTBOUND_BASE_URL=http://127.0.0.1:4011" >> "$GITHUB_ENV"
           echo "ATLAS_FIXTURE_JOB_QUEUE_ADAPTER=inline" >> "$GITHUB_ENV"
           echo "FIXTURE_DATABASE_URL=postgresql://atlas:atlas@127.0.0.1:15432/rails_observability_smoke" >> "$GITHUB_ENV"
           echo "SMOKE_ID=smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+
+      - name: Start Atlas collector
+        working-directory: atlas
+        env:
+          ATLAS_COLLECTOR_BIND_HOST: 127.0.0.1
+          ATLAS_COLLECTOR_PORT: "4319"
+        run: |
+          pnpm --filter @atlas/collector dev > /tmp/atlas-collector.log 2>&1 &
+          echo $! > /tmp/atlas-collector.pid
+          for _attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4319/healthz > /tmp/collector-health.json; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/atlas-collector.log
+          exit 1
 
       - uses: actions/cache@v4
         with:
@@ -114,6 +132,7 @@ jobs:
       - name: Start observability fixture
         working-directory: test-rails-observability
         env:
+          ATLAS_COLLECTOR_URL: ${{ env.ATLAS_COLLECTOR_URL }}
           DATABASE_URL: ${{ env.FIXTURE_DATABASE_URL }}
           PORT: "4011"
           RAILS_ENV: development
@@ -161,6 +180,7 @@ jobs:
         if: failure()
         run: |
           test -f /tmp/atlas-web.log && cat /tmp/atlas-web.log
+          test -f /tmp/atlas-collector.log && cat /tmp/atlas-collector.log
           test -f /tmp/rails-observability.log && cat /tmp/rails-observability.log
           test -f /tmp/request-smoke.json && cat /tmp/request-smoke.json
           test -f /tmp/job-smoke.json && cat /tmp/job-smoke.json
@@ -169,4 +189,5 @@ jobs:
         if: always()
         run: |
           test -f /tmp/rails-observability.pid && kill "$(cat /tmp/rails-observability.pid)" || true
+          test -f /tmp/atlas-collector.pid && kill "$(cat /tmp/atlas-collector.pid)" || true
           test -f /tmp/atlas-web.pid && kill "$(cat /tmp/atlas-web.pid)" || true
