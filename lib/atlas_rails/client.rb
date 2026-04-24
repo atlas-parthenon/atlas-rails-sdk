@@ -3,7 +3,9 @@ require "thread"
 
 module AtlasRails
   class Client
-    MAX_SEQUENCE_CONFLICT_RETRIES = 5
+    DEFAULT_FLUSH_INTERVAL_MS = 2_000
+    DEFAULT_MAX_BATCH_BYTES = 256 * 1024
+    DEFAULT_MAX_BATCH_EVENTS = 200
 
     class ManagedSpan
       attr_reader :context, :operation_name, :parent_span_id, :span_id, :trace_id
@@ -90,25 +92,20 @@ module AtlasRails
     end
 
     def initialize(**options)
-      raise ArgumentError, "AtlasRails::Client requires an installation_id" unless present_string?(options[:installation_id])
-      raise ArgumentError, "AtlasRails::Client requires an installation_secret" unless present_string?(options[:installation_secret])
+      raise ArgumentError, "AtlasRails::Client requires a collector_url" unless present_string?(options[:collector_url])
       raise ArgumentError, "AtlasRails::Client requires a service_name" unless present_string?(options[:service_name])
 
-      @installation_id = options[:installation_id]
       @transport = Transport.new(
-        base_url: options[:base_url],
+        collector_url: options[:collector_url],
         headers: options[:headers] || {},
         http_adapter: options[:http_adapter],
         timeout_ms: options[:timeout_ms]
       )
-      @lease_manager = LeaseManager.new(
-        @transport,
-        flush_interval_ms: options[:flush_interval_ms],
-        installation_id: options[:installation_id],
-        installation_secret: options[:installation_secret],
-        max_batch_bytes: options[:max_batch_bytes],
-        max_batch_events: options[:max_batch_events]
-      )
+      @pending_policy = {
+        flush_interval_ms: options[:flush_interval_ms] || DEFAULT_FLUSH_INTERVAL_MS,
+        max_bytes: options[:max_batch_bytes] || DEFAULT_MAX_BATCH_BYTES,
+        max_events: options[:max_batch_events] || DEFAULT_MAX_BATCH_EVENTS
+      }.freeze
       @queue = BatchQueue.new
       @defaults = {
         commitSha: options[:commit_sha],
@@ -124,8 +121,6 @@ module AtlasRails
       }.freeze
       @flush_condition = ConditionVariable.new
       @flush_in_progress = false
-      @last_batch_hash = nil
-      @next_sequence = 1
       @scheduled_flush_thread = nil
       @state_mutex = Mutex.new
     end
@@ -379,9 +374,8 @@ module AtlasRails
     end
 
     def schedule_flush(immediate: false)
-      pending_policy = @lease_manager.get_pending_policy
-      immediate ||= queue_size >= pending_policy[:max_events]
-      delay_seconds = immediate ? 0 : pending_policy[:flush_interval_ms] / 1_000.0
+      immediate ||= queue_size >= @pending_policy[:max_events]
+      delay_seconds = immediate ? 0 : @pending_policy[:flush_interval_ms] / 1_000.0
 
       @state_mutex.synchronize do
         if @scheduled_flush_thread&.alive?
@@ -416,73 +410,21 @@ module AtlasRails
     end
 
     def do_flush
-      while queue_size.positive?
-        response = nil
-        batch_hash = nil
-        batch_events = []
-        attempts = 0
-
-        loop do
-          lease = @lease_manager.get_lease(attempts.positive?)
-
-          @state_mutex.synchronize do
-            if @next_sequence == 1 && lease[:highestContiguousSequence].to_i.positive?
-              @next_sequence = lease[:highestContiguousSequence].to_i + 1
-              @last_batch_hash = lease[:lastBatchHash]
-            end
-
-            batch_events = @queue.peek_batch(symbolize_batch_policy(lease[:batch]))
-          end
-
-          return if batch_events.empty?
-
-          sent_at = Time.now.utc.iso8601(3)
-          batch_base = {
-            compression: lease[:batch][:compression],
-            events: batch_events,
-            installationId: @installation_id,
-            prevBatchHash: @last_batch_hash,
-            sentAt: sent_at,
-            sequence: @next_sequence
-          }.compact
-          batch_hash = Hashing.create_ingest_batch_hash(batch_base)
-
-          begin
-            response = @transport.send_batch(
-              lease[:ingestUrl],
-              batch_base.merge(
-                batchHash: batch_hash,
-                leaseToken: lease[:leaseToken]
-              )
-            )
-            break
-          rescue StandardError => error
-            raise unless sequence_conflict?(error) && attempts < MAX_SEQUENCE_CONFLICT_RETRIES
-
-            attempts += 1
-            @state_mutex.synchronize do
-              @next_sequence = 1
-              @last_batch_hash = nil
-            end
-            @lease_manager.clear_lease
-          end
+      loop do
+        batch_events = @state_mutex.synchronize do
+          @queue.peek_batch(@pending_policy)
         end
+
+        break if batch_events.empty?
+
+        @transport.send_events(batch_events)
 
         @state_mutex.synchronize do
           @queue.commit_batch(batch_events.length)
-          @last_batch_hash = batch_hash
-          @next_sequence = response[:highestContiguousSequence].to_i + 1
         end
       end
-    end
 
-    def symbolize_batch_policy(policy)
-      {
-        compression: policy[:compression],
-        flush_interval_ms: policy[:flushIntervalMs],
-        max_bytes: policy[:maxBytes],
-        max_events: policy[:maxEvents]
-      }
+      @transport.flush
     end
 
     def resolve_correlated_event(operation_name:, span_id:, trace_id:)
@@ -570,10 +512,6 @@ module AtlasRails
       return StandardError.new(error) if error.is_a?(String)
 
       StandardError.new("Unknown Atlas SDK exception")
-    end
-
-    def sequence_conflict?(error)
-      error.message.include?("Sequence already exists with a different batch hash")
     end
 
     def present_string?(value)

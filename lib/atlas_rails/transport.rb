@@ -8,21 +8,22 @@ module AtlasRails
   class Transport
     DEFAULT_TIMEOUT_MS = 5_000
 
-    def initialize(base_url:, headers: {}, http_adapter: nil, timeout_ms: nil)
-      raise ArgumentError, "AtlasRails::Client requires a base_url" unless base_url.is_a?(String) && !base_url.strip.empty?
+    def initialize(collector_url:, headers: {}, http_adapter: nil, timeout_ms: nil)
+      unless collector_url.is_a?(String) && !collector_url.strip.empty?
+        raise ArgumentError, "AtlasRails::Client requires a collector_url"
+      end
 
-      @base_url = base_url.sub(%r{/+\z}, "")
+      @collector_url = collector_url.sub(%r{/+\z}, "")
       @headers = headers || {}
       @http_adapter = http_adapter
       @timeout_ms = timeout_ms || DEFAULT_TIMEOUT_MS
     end
 
-    def create_lease_session(installation_id:, installation_secret:)
+    def send_events(events)
       response = request(
-        "#{@base_url}/api/ingest/session",
+        "#{@collector_url}/v1/events",
         body: JSON.generate(
-          installationId: installation_id,
-          installationSecret: installation_secret
+          events: events
         ),
         headers: {
           "content-type" => "application/json"
@@ -31,29 +32,22 @@ module AtlasRails
 
       payload = parse_json(response[:body])
       unless success_status?(response[:status])
-        raise StandardError, payload[:error] || "Atlas ingest session failed: #{response[:status]}"
+        raise StandardError, payload[:error] || "Atlas collector request failed with status #{response[:status]}"
       end
 
       payload
     end
 
-    def send_batch(url, batch)
-      serialized = JSON.generate(batch)
-      body =
-        batch[:compression] == "gzip" ? gzip(serialized) : serialized
-
+    def flush
       response = request(
-        url,
-        body: body,
-        headers: {
-          "content-encoding" => batch[:compression],
-          "content-type" => "application/json"
-        }
+        "#{@collector_url}/v1/flush",
+        body: "",
+        headers: {}
       )
       payload = parse_json(response[:body])
 
       unless success_status?(response[:status]) && payload[:accepted]
-        raise StandardError, payload[:error] || "Atlas batch request failed with status #{response[:status]}"
+        raise StandardError, payload[:error] || "Atlas collector flush failed with status #{response[:status]}"
       end
 
       payload
@@ -148,14 +142,6 @@ module AtlasRails
       else
         value
       end
-    end
-
-    def gzip(body)
-      io = StringIO.new
-      writer = Zlib::GzipWriter.new(io)
-      writer.write(body)
-      writer.close
-      io.string
     end
 
     def success_status?(status)

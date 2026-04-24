@@ -86,10 +86,8 @@ class AtlasRailsHttpClientInstrumentationTest < Minitest::Test
     AtlasRails.reset!
     @calls = []
     AtlasRails.init(
-      base_url: "http://atlas.test",
-      http_adapter: method(:fake_http_adapter),
-      installation_id: "inst_123",
-      installation_secret: "atlas_sec_live",
+      collector_url: "http://collector.test",
+      http_adapter: method(:fake_collector_http_adapter),
       service_name: "checkout-api"
     )
   end
@@ -107,7 +105,7 @@ class AtlasRailsHttpClientInstrumentationTest < Minitest::Test
     end
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
+    batch = decode_collector_body(@calls[0][:body])
     root_span = batch[:events].find { |event| event[:signalType] == "trace_span" && event[:operationName] == "orders#create" }
     http_span = batch[:events].find { |event| event[:signalType] == "trace_span" && event[:operationName] == "net.http.request" }
 
@@ -129,7 +127,7 @@ class AtlasRailsHttpClientInstrumentationTest < Minitest::Test
     end
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
+    batch = decode_collector_body(@calls[0][:body])
     root_span = batch[:events].find { |event| event[:signalType] == "trace_span" && event[:operationName] == "orders#create" }
     faraday_span = batch[:events].find { |event| event[:signalType] == "trace_span" && event[:operationName] == "faraday.request" }
 
@@ -145,7 +143,7 @@ class AtlasRailsHttpClientInstrumentationTest < Minitest::Test
   def test_transport_suppresses_atlas_internal_http_spans
     transport_calls = []
     transport = AtlasRails::Transport.new(
-      base_url: "http://atlas.test",
+      collector_url: "http://collector.test",
       http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
         request = FakeNetHttpRequest.new(method: "POST", path: URI.parse(url).request_uri)
         client = FakeNetHttpClient.new(address: "atlas.test", code: 200, port: 80, use_ssl: false)
@@ -159,86 +157,33 @@ class AtlasRailsHttpClientInstrumentationTest < Minitest::Test
 
         {
           body: JSON.generate(
-            batch: {
-              compression: "gzip",
-              flushIntervalMs: 2_000,
-              maxBytes: 262_144,
-              maxEvents: 200
-            },
-            expiresAt: "2999-01-01T00:00:00.000Z",
-            highestContiguousSequence: 0,
-            ingestUrl: "http://atlas.test/custom-ingest",
-            leaseToken: "atlas_lease_live",
-            sampling: {
-              defaultRate: 1
-            }
+            accepted: true,
+            queuedEvents: 1
           ),
-          status: 200
+          status: 202
         }
       end
     )
 
     AtlasRails.with_span(operation_name: "orders#create", span_kind: "server") do
-      transport.create_lease_session(
-        installation_id: "inst_123",
-        installation_secret: "atlas_sec_live"
-      )
+      transport.send_events([
+        {
+          bodyText: "internal atlas transport",
+          eventAttrs: {},
+          occurredAt: Time.now.utc.iso8601(3),
+          resourceAttrs: {},
+          scopeAttrs: {},
+          serviceName: "checkout-api",
+          signalType: "log_record"
+        }
+      ])
     end
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
+    batch = decode_collector_body(@calls[0][:body])
     trace_spans = batch[:events].select { |event| event[:signalType] == "trace_span" }
 
     assert_equal 1, trace_spans.length
     assert_nil transport_calls.first["traceparent"]
-  end
-
-  private
-
-  def fake_http_adapter(url:, body:, headers:, timeout_ms:)
-    @calls << {
-      body: body,
-      headers: headers,
-      timeout_ms: timeout_ms,
-      url: url
-    }
-
-    if url.end_with?("/api/ingest/session")
-      {
-        body: JSON.generate(
-          batch: {
-            compression: "gzip",
-            flushIntervalMs: 2_000,
-            maxBytes: 262_144,
-            maxEvents: 200
-          },
-          expiresAt: "2999-01-01T00:00:00.000Z",
-          highestContiguousSequence: 0,
-          ingestUrl: "http://atlas.test/custom-ingest",
-          leaseToken: "atlas_lease_live",
-          sampling: {
-            defaultRate: 1
-          }
-        ),
-        status: 200
-      }
-    else
-      batch = decode_batch_body(body)
-
-      {
-        body: JSON.generate(
-          accepted: true,
-          highestContiguousSequence: batch[:sequence],
-          insertedEvents: batch[:events].length,
-          insertedMetrics: 0,
-          sequence: batch[:sequence]
-        ),
-        status: 200
-      }
-    end
-  end
-
-  def decode_batch_body(body)
-    JSON.parse(Zlib::GzipReader.new(StringIO.new(body)).read, symbolize_names: true)
   end
 end

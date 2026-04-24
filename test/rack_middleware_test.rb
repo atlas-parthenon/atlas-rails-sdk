@@ -8,10 +8,8 @@ class AtlasRailsRackMiddlewareTest < Minitest::Test
     AtlasRails.reset!
     @calls = []
     AtlasRails.init(
-      base_url: "http://atlas.test",
-      http_adapter: method(:fake_http_adapter),
-      installation_id: "inst_123",
-      installation_secret: "atlas_sec_live",
+      collector_url: "http://collector.test",
+      http_adapter: method(:fake_collector_http_adapter),
       service_name: "checkout-api"
     )
   end
@@ -41,9 +39,9 @@ class AtlasRailsRackMiddlewareTest < Minitest::Test
     )
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
-    log_event = batch[:events].find { |event| event[:signalType] == "log_record" }
-    span_event = batch[:events].find { |event| event[:signalType] == "trace_span" }
+    events = decode_collector_body(@calls[0][:body])[:events]
+    log_event = events.find { |event| event[:signalType] == "log_record" }
+    span_event = events.find { |event| event[:signalType] == "trace_span" }
 
     assert_equal "orders#create", span_event[:operationName]
     assert_equal "server", span_event[:spanKind]
@@ -80,9 +78,9 @@ class AtlasRailsRackMiddlewareTest < Minitest::Test
     assert_equal "boom", error.message
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
-    exception_event = batch[:events].find { |event| event[:signalType] == "log_record" }
-    span_event = batch[:events].find { |event| event[:signalType] == "trace_span" }
+    events = decode_collector_body(@calls[0][:body])[:events]
+    exception_event = events.find { |event| event[:signalType] == "log_record" }
+    span_event = events.find { |event| event[:signalType] == "trace_span" }
 
     assert_equal "orders#create", span_event[:operationName]
     assert_equal 500, span_event[:httpStatusCode]
@@ -91,54 +89,5 @@ class AtlasRailsRackMiddlewareTest < Minitest::Test
     assert_equal "StandardError", exception_event[:exceptionType]
     assert_equal span_event[:traceId], exception_event[:traceId]
     assert_equal span_event[:spanId], exception_event[:spanId]
-  end
-
-  private
-
-  def fake_http_adapter(url:, body:, headers:, timeout_ms:)
-    @calls << {
-      body: body,
-      headers: headers,
-      timeout_ms: timeout_ms,
-      url: url
-    }
-
-    if url.end_with?("/api/ingest/session")
-      {
-        body: JSON.generate(
-          batch: {
-            compression: "gzip",
-            flushIntervalMs: 2_000,
-            maxBytes: 262_144,
-            maxEvents: 200
-          },
-          expiresAt: "2999-01-01T00:00:00.000Z",
-          highestContiguousSequence: 0,
-          ingestUrl: "http://atlas.test/custom-ingest",
-          leaseToken: "atlas_lease_live",
-          sampling: {
-            defaultRate: 1
-          }
-        ),
-        status: 200
-      }
-    else
-      batch = decode_batch_body(body)
-
-      {
-        body: JSON.generate(
-          accepted: true,
-          highestContiguousSequence: batch[:sequence],
-          insertedEvents: batch[:events].length,
-          insertedMetrics: 0,
-          sequence: batch[:sequence]
-        ),
-        status: 200
-      }
-    end
-  end
-
-  def decode_batch_body(body)
-    JSON.parse(Zlib::GzipReader.new(StringIO.new(body)).read, symbolize_names: true)
   end
 end

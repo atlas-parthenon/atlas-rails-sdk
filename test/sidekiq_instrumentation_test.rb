@@ -54,10 +54,8 @@ class AtlasRailsSidekiqInstrumentationTest < Minitest::Test
     Object.const_set(:Sidekiq, FakeSidekiq)
 
     AtlasRails.init(
-      base_url: "http://atlas.test",
-      http_adapter: method(:fake_http_adapter),
-      installation_id: "inst_123",
-      installation_secret: "atlas_sec_live",
+      collector_url: "http://collector.test",
+      http_adapter: method(:fake_collector_http_adapter),
       service_name: "checkout-api"
     )
   end
@@ -99,7 +97,7 @@ class AtlasRailsSidekiqInstrumentationTest < Minitest::Test
     end
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
+    batch = decode_collector_body(@calls[0][:body])
     enqueue_span =
       batch[:events].find do |event|
         event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderWorker#enqueue"
@@ -137,58 +135,9 @@ class AtlasRailsSidekiqInstrumentationTest < Minitest::Test
     end
     AtlasRails.flush
 
-    batch = decode_batch_body(@calls[1][:body])
+    batch = decode_collector_body(@calls[0][:body])
     span_events = batch[:events].select { |event| event[:signalType] == "trace_span" }
 
     assert_empty span_events
-  end
-
-  private
-
-  def fake_http_adapter(url:, body:, headers:, timeout_ms:)
-    @calls << {
-      body: body,
-      headers: headers,
-      timeout_ms: timeout_ms,
-      url: url
-    }
-
-    if url.end_with?("/api/ingest/session")
-      {
-        body: JSON.generate(
-          batch: {
-            compression: "gzip",
-            flushIntervalMs: 2_000,
-            maxBytes: 262_144,
-            maxEvents: 200
-          },
-          expiresAt: "2999-01-01T00:00:00.000Z",
-          highestContiguousSequence: 0,
-          ingestUrl: "http://atlas.test/custom-ingest",
-          leaseToken: "atlas_lease_live",
-          sampling: {
-            defaultRate: 1
-          }
-        ),
-        status: 200
-      }
-    else
-      batch = decode_batch_body(body)
-
-      {
-        body: JSON.generate(
-          accepted: true,
-          highestContiguousSequence: batch[:sequence],
-          insertedEvents: batch[:events].length,
-          insertedMetrics: 0,
-          sequence: batch[:sequence]
-        ),
-        status: 200
-      }
-    end
-  end
-
-  def decode_batch_body(body)
-    JSON.parse(Zlib::GzipReader.new(StringIO.new(body)).read, symbolize_names: true)
   end
 end

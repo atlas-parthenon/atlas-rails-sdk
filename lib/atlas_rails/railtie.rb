@@ -7,15 +7,13 @@ module AtlasRails
 
     initializer "atlas_rails.configure" do |app|
       overrides = {
-        base_url: app.config.atlas.base_url,
         commit_sha: app.config.atlas.commit_sha,
+        collector_url: app.config.atlas.collector_url,
         deployment_environment: app.config.atlas.deployment_environment,
         enabled: app.config.atlas.enabled,
         flush_interval_ms: app.config.atlas.flush_interval_ms,
         headers: app.config.atlas.headers,
         http_adapter: app.config.atlas.http_adapter,
-        installation_id: app.config.atlas.installation_id,
-        installation_secret: app.config.atlas.installation_secret,
         max_batch_bytes: app.config.atlas.max_batch_bytes,
         max_batch_events: app.config.atlas.max_batch_events,
         release_version: app.config.atlas.release_version,
