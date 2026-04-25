@@ -63,7 +63,7 @@ jobs:
 
       - name: Install Atlas dependencies
         working-directory: atlas
-        run: pnpm install --frozen-lockfile --prefer-offline --filter . --filter @atlas/web... --filter @atlas/collector...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter . --filter @atlas/web...
 
       - name: Migrate Atlas database
         working-directory: atlas
@@ -101,7 +101,7 @@ jobs:
           ATLAS_COLLECTOR_BIND_HOST: 127.0.0.1
           ATLAS_COLLECTOR_PORT: "4319"
         run: |
-          pnpm --filter @atlas/collector dev > /tmp/atlas-collector.log 2>&1 &
+          cargo run -p atlas-collector --target-dir target > /tmp/atlas-collector.log 2>&1 &
           echo $! > /tmp/atlas-collector.pid
           for _attempt in $(seq 1 90); do
             if curl --fail --silent http://127.0.0.1:4319/healthz > /tmp/collector-health.json; then
