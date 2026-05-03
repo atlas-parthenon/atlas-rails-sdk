@@ -25,7 +25,7 @@ module AtlasRails
     end
 
     def capture_job_exception(error, job)
-      AtlasRails.capture_exception(error, attributes: job_attributes(job))
+      AtlasRails.capture_exception(error, attributes: job_attributes(job), event_id: exception_event_id(job))
     rescue StandardError
       nil
     end
@@ -37,7 +37,25 @@ module AtlasRails
         "job.queue" => string_value(job, :queue_name),
         "job.executions" => numeric_value(job, :executions),
         "job.priority" => numeric_value(job, :priority)
-      }.compact
+      }.compact.merge(exception_attributes(job))
+    end
+
+    def exception_attributes(job)
+      return {} unless job.respond_to?(:atlas_exception_attributes)
+
+      value = job.public_send(:atlas_exception_attributes)
+      value.is_a?(Hash) ? value : {}
+    rescue StandardError
+      {}
+    end
+
+    def exception_event_id(job)
+      return nil unless job.respond_to?(:atlas_exception_event_id)
+
+      value = job.public_send(:atlas_exception_event_id)
+      present_string?(value) ? value : nil
+    rescue StandardError
+      nil
     end
 
     def capture_enabled?

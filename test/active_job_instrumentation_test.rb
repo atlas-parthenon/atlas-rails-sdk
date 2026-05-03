@@ -5,6 +5,16 @@ class ActiveJobInstrumentationTest < Minitest::Test
     def self.name
       "SyncOrderJob"
     end
+
+    def atlas_exception_attributes
+      {
+        "atlas.smoke_id" => "smoke-123"
+      }
+    end
+
+    def atlas_exception_event_id
+      "rails-smoke-123-job"
+    end
   end
 
   def setup
@@ -51,6 +61,8 @@ class ActiveJobInstrumentationTest < Minitest::Test
     assert_equal "critical", attributes.fetch("job.queue")
     assert_equal 2, attributes.fetch("job.executions")
     assert_equal 5, attributes.fetch("job.priority")
+    assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
+    assert_equal "rails-smoke-123-job", envelope.fetch("eventId")
   end
 
   def test_capture_failures_do_not_replace_job_exception

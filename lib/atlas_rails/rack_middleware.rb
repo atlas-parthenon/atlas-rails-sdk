@@ -27,7 +27,11 @@ module AtlasRails
     end
 
     def capture_request_exception(error, env, status)
-      AtlasRails.capture_exception(error, attributes: request_attributes(env, status))
+      AtlasRails.capture_exception(
+        error,
+        attributes: request_attributes(env, status).merge(exception_attributes(env)),
+        event_id: exception_event_id(env)
+      )
     rescue StandardError
       nil
     end
@@ -41,6 +45,15 @@ module AtlasRails
         "rails.controller" => controller_name(env),
         "rails.request_id" => request_id(env)
       }.compact
+    end
+
+    def exception_attributes(env)
+      value = env["atlas.exception_attributes"]
+      value.is_a?(Hash) ? value : {}
+    end
+
+    def exception_event_id(env)
+      present_string(env["atlas.exception_event_id"])
     end
 
     def action_name(env)

@@ -98,6 +98,46 @@ Automatic capture adds request and job attributes such as `http.method`, `http.r
 
 Automatic capture is best-effort. SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
 
+## Local Atlas Smoke
+
+The repo includes an embedded Rails fixture runner that exercises:
+
+- an unhandled controller exception
+- a handled manual `capture_exception`
+- an ActiveJob perform exception
+
+Start local Atlas gateway and worker, then provision fixture credentials from the Atlas repo before starting the collector:
+
+```sh
+pnpm fixture:rails:provision
+```
+
+Use the printed collector exports for the collector process and the Rails app exports in this repo. Then run:
+
+If you run provisioning again, restart the collector with the new `ATLAS_INSTALLATION_SECRET`; provisioning rotates the existing fixture secret.
+
+```sh
+SMOKE_ID=local-smoke bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+```
+
+The smoke uses stable event IDs:
+
+- `rails-smoke-<smoke-id>-unhandled`
+- `rails-smoke-<smoke-id>-handled`
+- `rails-smoke-<smoke-id>-active-job`
+
+Each exception carries `atlas.smoke_id`, so Atlas can verify ingest and projection:
+
+```sh
+pnpm fixture:rails:assert -- --smoke-id=local-smoke
+```
+
+For a local SDK-only check that does not contact the collector:
+
+```sh
+ATLAS_SERVICE_NAME=fixture ATLAS_RAILS_SMOKE_SKIP_FLUSH=true bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+```
+
 ## Envelope Contract
 
 The SDK sends this collector-facing shape:

@@ -20,6 +20,10 @@ class RackMiddlewareTest < Minitest::Test
         controller: "orders"
       }
       env["action_dispatch.route_uri_pattern"] = FakeRoutePattern.new("/orders/:id")
+      env["atlas.exception_attributes"] = {
+        "atlas.smoke_id" => "smoke-123"
+      }
+      env["atlas.exception_event_id"] = "rails-smoke-123-unhandled"
       raise RuntimeError, "boom"
     end
     middleware = AtlasRails::RackMiddleware.new(app)
@@ -42,6 +46,8 @@ class RackMiddlewareTest < Minitest::Test
     assert_equal "orders", attributes.fetch("rails.controller")
     assert_equal "create", attributes.fetch("rails.action")
     assert_equal "req_123", attributes.fetch("rails.request_id")
+    assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
+    assert_equal "rails-smoke-123-unhandled", envelope.fetch("eventId")
   end
 
   def test_captures_rails_rescued_5xx_exception

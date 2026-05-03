@@ -25,6 +25,11 @@ end
 
 class SmokeController < ActionController::Base
   def boom
+    request.env["atlas.exception_attributes"] = {
+      "atlas.smoke_id" => "rails-boot-smoke",
+      "atlas.smoke.scenario" => "unhandled"
+    }
+    request.env["atlas.exception_event_id"] = "rails-boot-smoke-unhandled"
     raise RuntimeError, "controller failed"
   end
 end
@@ -34,6 +39,17 @@ class SmokeJob < ActiveJob::Base
 
   def perform
     raise RuntimeError, "job failed"
+  end
+
+  def atlas_exception_attributes
+    {
+      "atlas.smoke_id" => "rails-boot-smoke",
+      "atlas.smoke.scenario" => "active_job"
+    }
+  end
+
+  def atlas_exception_event_id
+    "rails-boot-smoke-active-job"
   end
 end
 
