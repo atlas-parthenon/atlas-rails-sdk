@@ -1,33 +1,28 @@
-require "json"
 require "test_helper"
 
-class AtlasRailsTopLevelTest < Minitest::Test
-  def setup
-    AtlasRails.reset!
-    @calls = []
-  end
-
+class AtlasRailsTest < Minitest::Test
   def teardown
     AtlasRails.reset!
   end
 
-  def test_init_and_top_level_capture_helpers_delegate_to_the_client
-    AtlasRails.init(
-      collector_url: "http://collector.test",
-      http_adapter: method(:fake_collector_http_adapter),
-      service_name: "checkout-api"
+  def test_configure_builds_public_client
+    collector = FakeCollector.new(
+      [
+        { status: 202, body: "{}" },
+        { status: 202, body: "{}" }
+      ]
     )
 
-    AtlasRails.with_span(operation_name: "orders.create", span_kind: "server") do
-      AtlasRails.capture_log(body_text: "inside request")
+    AtlasRails.configuration = configuration(http_adapter: collector)
+    AtlasRails.configure do |config|
+      config.service_name = "orders-api"
     end
+
+    envelope = AtlasRails.capture_exception(StandardError.new("boom"), event_id: "event-123")
     AtlasRails.flush
 
-    events = decode_collector_body(@calls[0][:body])[:events]
-    log_event = events.find { |event| event[:signalType] == "log_record" }
-    span_event = events.find { |event| event[:signalType] == "trace_span" }
-
-    assert_equal "inside request", log_event[:bodyText]
-    assert_equal "orders.create", span_event[:operationName]
+    assert_equal "orders-api", envelope.fetch("service").fetch("name")
+    assert_equal ["http://127.0.0.1:4319/v1/exceptions", "http://127.0.0.1:4319/v1/flush"],
+      collector.calls.map { |call| call.fetch(:url) }
   end
 end

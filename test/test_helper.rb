@@ -1,47 +1,59 @@
-require "minitest/autorun"
+$LOAD_PATH.unshift File.expand_path("../lib", __dir__)
+
 require "json"
-require "zlib"
+require "minitest/autorun"
+require "time"
 
 require "atlas_rails"
 
-module AtlasRailsCollectorTestHelper
-  def decode_collector_body(body)
-    JSON.parse(body.to_s, symbolize_names: true)
+class FakeCollector
+  attr_reader :calls
+
+  def initialize(responses = [])
+    @responses = responses.dup
+    @calls = []
   end
 
-  def fake_collector_http_adapter(url:, body:, headers:, timeout_ms:)
+  def call(url:, body:, headers:, timeout_ms:)
     @calls << {
+      url: url,
       body: body,
       headers: headers,
       timeout_ms: timeout_ms,
-      url: url
+      suppressed: AtlasRails.instrumentation_suppressed?
     }
 
-    case url
-    when /\/v1\/events\z/
-      payload = decode_collector_body(body)
+    response = @responses.shift || { status: 202, body: "{}" }
+    raise response if response.is_a?(Exception)
 
-      {
-        body: JSON.generate(
-          accepted: true,
-          queuedEvents: payload[:events].length
-        ),
-        status: 202
-      }
-    when /\/v1\/flush\z/
-      {
-        body: JSON.generate(
-          accepted: true,
-          flushed: true
-        ),
-        status: 200
-      }
-    else
-      raise "Unexpected collector adapter request: #{url}"
-    end
+    response
   end
 end
 
 class Minitest::Test
-  include AtlasRailsCollectorTestHelper
+  def configuration(**overrides)
+    AtlasRails::Configuration.new(
+      service_name: "checkout-api",
+      deployment_environment: "test",
+      **overrides
+    )
+  end
+
+  def decode_json(body)
+    JSON.parse(body)
+  end
+
+  def assert_collector_exception_shape(envelope)
+    assert_kind_of String, envelope.fetch("eventId")
+    refute_empty envelope.fetch("eventId")
+    assert_kind_of String, envelope.fetch("type")
+    refute_empty envelope.fetch("type")
+    assert_kind_of String, envelope.fetch("message")
+    refute_empty envelope.fetch("message")
+    assert_kind_of Array, envelope.fetch("stackFrames")
+    assert_kind_of String, envelope.fetch("occurredAt")
+    assert Time.iso8601(envelope.fetch("occurredAt"))
+    assert_kind_of Hash, envelope.fetch("service")
+    assert_kind_of Hash, envelope.fetch("attributes")
+  end
 end

@@ -1,87 +1,53 @@
 require "json"
 require "net/http"
-require "stringio"
 require "uri"
-require "zlib"
 
 module AtlasRails
   class Transport
-    DEFAULT_TIMEOUT_MS = 5_000
+    class Error < StandardError; end
 
-    def initialize(collector_url:, headers: {}, http_adapter: nil, timeout_ms: nil)
-      unless collector_url.is_a?(String) && !collector_url.strip.empty?
-        raise ArgumentError, "AtlasRails::Client requires a collector_url"
-      end
-
+    def initialize(collector_url:, http_adapter: nil, timeout_ms: Configuration::DEFAULT_TIMEOUT_MS)
       @collector_url = collector_url.sub(%r{/+\z}, "")
-      @headers = headers || {}
       @http_adapter = http_adapter
-      @timeout_ms = timeout_ms || DEFAULT_TIMEOUT_MS
+      @timeout_ms = timeout_ms
     end
 
-    def send_events(events)
-      response = request(
-        "#{@collector_url}/v1/events",
-        body: JSON.generate(
-          events: events
-        ),
+    def post_exceptions(exceptions)
+      request(
+        "#{@collector_url}/v1/exceptions",
+        body: JSON.generate("exceptions" => exceptions),
         headers: {
           "content-type" => "application/json"
         }
       )
-
-      payload = parse_json(response[:body])
-      unless success_status?(response[:status])
-        raise StandardError, payload[:error] || "Atlas collector request failed with status #{response[:status]}"
-      end
-
-      payload
     end
 
     def flush
-      response = request(
+      request(
         "#{@collector_url}/v1/flush",
         body: "",
         headers: {}
       )
-      payload = parse_json(response[:body])
-
-      unless success_status?(response[:status]) && payload[:accepted]
-        raise StandardError, payload[:error] || "Atlas collector flush failed with status #{response[:status]}"
-      end
-
-      payload
     end
 
     private
 
     def request(url, body:, headers:)
-      AtlasRails::Tracing.with_instrumentation_suppressed do
-        merged_headers = @headers.merge(headers)
-
+      AtlasRails.suppress_instrumentation do
         if @http_adapter
-          response =
-            if @http_adapter.respond_to?(:call)
-              @http_adapter.call(
-                url: url,
-                body: body,
-                headers: merged_headers,
-                timeout_ms: @timeout_ms
-              )
-            else
-              @http_adapter.post(
-                url: url,
-                body: body,
-                headers: merged_headers,
-                timeout_ms: @timeout_ms
-              )
-            end
-
-          return normalize_response(response)
+          return assert_success(
+            normalize_response(
+              @http_adapter.call(url: url, body: body, headers: headers, timeout_ms: @timeout_ms)
+            )
+          )
         end
 
-        perform_request(url, body: body, headers: merged_headers)
+        assert_success(perform_request(url, body: body, headers: headers))
       end
+    rescue Error
+      raise
+    rescue StandardError => error
+      raise Error, "Atlas collector request failed: #{error.message}"
     end
 
     def perform_request(url, body:, headers:)
@@ -104,7 +70,17 @@ module AtlasRails
         status: response.code.to_i
       }
     rescue Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
-      raise StandardError, "Atlas request timed out after #{@timeout_ms}ms"
+      raise Error, "Atlas collector request timed out after #{@timeout_ms}ms"
+    rescue SystemCallError => error
+      raise Error, "Atlas collector request failed: #{error.message}"
+    end
+
+    def assert_success(response)
+      return parse_json(response[:body]) if response[:status] >= 200 && response[:status] < 300
+
+      payload = parse_json(response[:body])
+      message = payload.dig("error", "message") || "Atlas collector request failed with status #{response[:status]}"
+      raise Error, message
     end
 
     def normalize_response(response)
@@ -125,27 +101,9 @@ module AtlasRails
     end
 
     def parse_json(body)
-      payload = JSON.parse(body.to_s)
-      deep_symbolize(payload)
+      JSON.parse(body.to_s)
     rescue JSON::ParserError
       {}
-    end
-
-    def deep_symbolize(value)
-      case value
-      when Array
-        value.map { |entry| deep_symbolize(entry) }
-      when Hash
-        value.each_with_object({}) do |(key, entry), result|
-          result[key.to_sym] = deep_symbolize(entry)
-        end
-      else
-        value
-      end
-    end
-
-    def success_status?(status)
-      status >= 200 && status < 300
     end
   end
 end
