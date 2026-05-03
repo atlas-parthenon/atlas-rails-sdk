@@ -1,0 +1,91 @@
+#!/usr/bin/env ruby
+
+require "json"
+require "open3"
+require "rbconfig"
+require "time"
+
+def parse_args(args)
+  parsed = {}
+
+  args.each do |arg|
+    if arg == "--help" || arg == "-h"
+      parsed["help"] = "true"
+      next
+    end
+
+    unless arg.start_with?("--")
+      raise ArgumentError, "Unexpected argument: #{arg}"
+    end
+
+    key, value = arg.delete_prefix("--").split("=", 2)
+    raise ArgumentError, "Expected --name=value argument, received #{arg}" unless key && value
+
+    parsed[key] = value
+  end
+
+  parsed
+end
+
+def positive_integer(value, name)
+  parsed = Integer(value)
+  raise ArgumentError, "#{name} must be positive" unless parsed.positive?
+
+  parsed
+rescue ArgumentError
+  raise ArgumentError, "#{name} must be a positive integer"
+end
+
+def run_command(env, command, chdir: nil)
+  options = chdir ? { chdir: chdir } : {}
+  stdout, stderr, status = Open3.capture3(env, *command, **options)
+  return stdout if status.success?
+
+  message = stderr.empty? ? stdout : stderr
+  raise "#{command.join(' ')} failed: #{message}"
+end
+
+def parse_json_or_raw(value)
+  JSON.parse(value)
+rescue JSON::ParserError
+  value
+end
+
+def usage
+  <<~TEXT
+    Usage: bundle exec ruby bin/rails-atlas-smoke --atlas-repo=/path/to/atlas [--smoke-id=local-smoke] [--repeat=2]
+
+    Runs the Rails fixture against a live Atlas collector, then runs Atlas fixture assertion.
+  TEXT
+end
+
+args = parse_args(ARGV)
+
+if args["help"] == "true"
+  puts usage
+  exit 0
+end
+
+atlas_repo = args["atlas-repo"] || ENV["ATLAS_REPO_PATH"]
+raise ArgumentError, "--atlas-repo or ATLAS_REPO_PATH is required" unless atlas_repo
+raise ArgumentError, "Atlas repo not found: #{atlas_repo}" unless Dir.exist?(atlas_repo)
+
+smoke_id = args["smoke-id"] || ENV["SMOKE_ID"] || "local-#{Time.now.utc.strftime("%Y%m%d%H%M%S")}"
+repeat = positive_integer(args["repeat"] || "2", "--repeat")
+rails_smoke = File.expand_path("rails-smoke", __dir__)
+env = ENV.to_h.merge("SMOKE_ID" => smoke_id)
+env.delete("ATLAS_RAILS_SMOKE_SKIP_FLUSH")
+
+smoke_results = repeat.times.map do
+  parse_json_or_raw(run_command(env, [RbConfig.ruby, rails_smoke, "--smoke-id=#{smoke_id}"]))
+end
+assertion = run_command(env, ["pnpm", "fixture:rails:assert", "--", "--smoke-id=#{smoke_id}"], chdir: atlas_repo)
+
+puts JSON.pretty_generate(
+  {
+    "smoke_id" => smoke_id,
+    "repeat" => repeat,
+    "rails_smoke" => smoke_results,
+    "atlas_assertion" => assertion.lines.map(&:chomp).reject(&:empty?)
+  }
+)

@@ -21,13 +21,13 @@ Rails auto-capture is best-effort. Request and job paths re-raise the host excep
 - `handled`: controller manually calls `AtlasRails.capture_exception`
 - `active_job`: controller runs an inline ActiveJob that raises
 
-All three scenarios use stable event IDs and include `atlas.smoke_id` in attributes. A live Atlas smoke is complete when:
+All three scenarios use stable event IDs and include `atlas.smoke_id` in attributes. A live Atlas smoke is complete when the Rails fixture has been sent to a running collector and Atlas has verified persisted/projected state:
 
 ```sh
-bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+ATLAS_REPO_PATH=/path/to/atlas bundle exec ruby bin/rails-atlas-smoke --smoke-id=local-smoke
 ```
 
-is followed by this command in the Atlas repo:
+`bin/rails-atlas-smoke` runs the Rails fixture twice with the same event IDs, then runs this command in the Atlas repo:
 
 ```sh
 pnpm fixture:rails:assert -- --smoke-id=local-smoke

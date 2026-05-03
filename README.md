@@ -106,15 +106,31 @@ The repo includes an embedded Rails fixture runner that exercises:
 - a handled manual `capture_exception`
 - an ActiveJob perform exception
 
-Start local Atlas gateway and worker, then provision fixture credentials from the Atlas repo before starting the collector:
+Start local Atlas gateway and worker from the Atlas repo, then provision fixture credentials before starting the collector:
 
 ```sh
+cp .env.example .env
+docker compose up -d atlas-db atlas-gateway atlas-worker
 pnpm fixture:rails:provision
 ```
 
-Use the printed collector exports for the collector process and the Rails app exports in this repo. Then run:
-
 If you run provisioning again, restart the collector with the new `ATLAS_INSTALLATION_SECRET`; provisioning rotates the existing fixture secret.
+
+In the Atlas repo, use the printed collector exports and start the collector:
+
+```sh
+pnpm --filter @atlas/collector dev
+```
+
+In this SDK repo, use the printed Rails app exports and run the live smoke plus Atlas assertion:
+
+```sh
+ATLAS_REPO_PATH=/path/to/atlas bundle exec ruby bin/rails-atlas-smoke --smoke-id=local-smoke
+```
+
+`bin/rails-atlas-smoke` runs the Rails fixture twice with the same stable event IDs, then runs `pnpm fixture:rails:assert -- --smoke-id=<id>` in the Atlas repo. That verifies raw exception rows, `telemetry.exception.received`, issue occurrences, projected issues, and duplicate prevention.
+
+You can also run each step manually:
 
 ```sh
 SMOKE_ID=local-smoke bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
