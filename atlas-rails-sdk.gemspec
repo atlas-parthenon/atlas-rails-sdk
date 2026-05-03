@@ -21,6 +21,9 @@ Gem::Specification.new do |spec|
   end
   spec.require_paths = ["lib"]
 
+  spec.add_dependency "railties", ">= 7.1.5", "< 8.0"
+
+  spec.add_development_dependency "activejob", ">= 7.1.5", "< 8.0"
   spec.add_development_dependency "minitest", "~> 5.0"
   spec.add_development_dependency "rake", ">= 13.0"
 end

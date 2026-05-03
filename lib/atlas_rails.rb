@@ -5,6 +5,8 @@ require "atlas_rails/backtrace_parser"
 require "atlas_rails/exception_normalizer"
 require "atlas_rails/transport"
 require "atlas_rails/client"
+require "atlas_rails/rack_middleware"
+require "atlas_rails/active_job_instrumentation"
 
 module AtlasRails
   class << self

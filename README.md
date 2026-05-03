@@ -45,6 +45,20 @@ AtlasRails.configure do |config|
 end
 ```
 
+Inside a Rails app you can use `config.atlas`:
+
+```rb
+module Checkout
+  class Application < Rails::Application
+    config.atlas.service_name = "checkout-api"
+    config.atlas.service_namespace = "commerce"
+    config.atlas.deployment_environment = Rails.env
+  end
+end
+```
+
+When Rails is present, the Railtie installs request and ActiveJob exception capture after configuration.
+
 ## Manual Capture
 
 ```rb
@@ -71,6 +85,18 @@ AtlasRails.shutdown
 ```
 
 `flush` posts queued exceptions to `POST /v1/exceptions`, then calls collector `POST /v1/flush`. If delivery fails, queued exceptions remain in memory for retry and `flush` raises.
+
+## Rails Auto-Capture
+
+The Railtie captures:
+
+- unhandled request exceptions and re-raises them
+- Rails-rescued exceptions exposed at `action_dispatch.exception` when the response status is 5xx
+- ActiveJob perform exceptions and re-raises them
+
+Automatic capture adds request and job attributes such as `http.method`, `http.route`, `http.status_code`, `rails.controller`, `rails.action`, `rails.request_id`, `job.class`, `job.id`, and `job.queue`.
+
+Automatic capture is best-effort. SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
 
 ## Envelope Contract
 
@@ -102,7 +128,9 @@ The SDK sends this collector-facing shape:
       },
       "attributes": {
         "framework": "rails",
-        "http.route": "/orders"
+        "http.route": "/orders",
+        "rails.controller": "orders",
+        "rails.action": "create"
       }
     }
   ]

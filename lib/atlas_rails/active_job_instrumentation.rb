@@ -1,0 +1,70 @@
+module AtlasRails
+  module ActiveJobInstrumentation
+    module_function
+
+    def install!(base)
+      return if base.instance_variable_defined?(:@atlas_rails_active_job_instrumented)
+
+      base.instance_variable_set(:@atlas_rails_active_job_instrumented, true)
+      base.around_perform do |job, block|
+        AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+          block.call
+        end
+      end
+    end
+
+    def with_exception_capture(job)
+      return yield unless capture_enabled?
+
+      begin
+        yield
+      rescue Exception => error
+        capture_job_exception(error, job)
+        raise
+      end
+    end
+
+    def capture_job_exception(error, job)
+      AtlasRails.capture_exception(error, attributes: job_attributes(job))
+    rescue StandardError
+      nil
+    end
+
+    def job_attributes(job)
+      {
+        "job.class" => class_name(job),
+        "job.id" => string_value(job, :job_id),
+        "job.queue" => string_value(job, :queue_name),
+        "job.executions" => numeric_value(job, :executions),
+        "job.priority" => numeric_value(job, :priority)
+      }.compact
+    end
+
+    def capture_enabled?
+      AtlasRails.configured? && !AtlasRails.instrumentation_suppressed?
+    end
+
+    def class_name(job)
+      value = job.class.name
+      present_string?(value) ? value : nil
+    end
+
+    def numeric_value(object, method_name)
+      return nil unless object.respond_to?(method_name)
+
+      value = object.public_send(method_name)
+      value if value.is_a?(Numeric)
+    end
+
+    def string_value(object, method_name)
+      return nil unless object.respond_to?(method_name)
+
+      value = object.public_send(method_name)
+      present_string?(value) ? value : nil
+    end
+
+    def present_string?(value)
+      value.is_a?(String) && !value.strip.empty?
+    end
+  end
+end

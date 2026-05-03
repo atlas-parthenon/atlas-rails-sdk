@@ -57,6 +57,17 @@ module AtlasRails
       @enabled != false
     end
 
+    def apply!(values)
+      values.each do |key, value|
+        next if value.nil?
+        next unless respond_to?("#{key}=")
+
+        public_send("#{key}=", value)
+      end
+
+      self
+    end
+
     def configured?
       present_string?(collector_url) && present_string?(service_name)
     end
