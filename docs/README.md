@@ -13,6 +13,8 @@ V1 is exception-only:
 
 Rails auto-capture is best-effort. Request and job paths re-raise the host exception and swallow SDK capture failures. Scripts and tests should use explicit `AtlasRails.flush` when they need observable collector delivery.
 
+Every normalized exception carries Atlas/Sentry-compatible enrichment inside `attributes`: level, platform, release, environment, server name, handled/mechanism state, runtime and OS contexts, SDK metadata, bounded loaded gem modules/packages, and stack frame aliases. Request capture adds route, transaction, status, controller/action, request ID, and a bounded request context without body, cookie, authorization, or raw user email capture. ActiveJob capture adds transaction-like job class, queue, execution, and priority context.
+
 ## Smoke Fixture
 
 `bin/rails-smoke` runs the embedded fixture in `smoke/rails_fixture.rb` with three scenarios:

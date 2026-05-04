@@ -95,8 +95,11 @@ class AtlasRailsSmokeController < ActionController::Base
   end
 
   def handled
+    error = RuntimeError.new("Atlas Rails handled smoke #{smoke_id}")
+    error.set_backtrace(["app/controllers/atlas_rails_smoke_controller.rb:99:in `handled'"])
+
     AtlasRails.capture_exception(
-      RuntimeError.new("Atlas Rails handled smoke #{smoke_id}"),
+      error,
       attributes: smoke_attributes("handled"),
       event_id: stable_event_id("handled")
     )

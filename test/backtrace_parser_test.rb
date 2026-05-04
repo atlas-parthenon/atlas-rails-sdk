@@ -5,8 +5,13 @@ class BacktraceParserTest < Minitest::Test
     frame = AtlasRails::BacktraceParser.parse_line("app/controllers/orders_controller.rb:42:in `create'")
 
     assert_equal "app/controllers/orders_controller.rb", frame.fetch("fileName")
+    assert_equal "app/controllers/orders_controller.rb", frame.fetch("filename")
     assert_equal 42, frame.fetch("lineNumber")
+    assert_equal 42, frame.fetch("lineno")
     assert_equal "create", frame.fetch("functionName")
+    assert_equal "create", frame.fetch("function")
+    assert_equal true, frame.fetch("inApp")
+    assert_equal true, frame.fetch("in_app")
     assert_equal "app/controllers/orders_controller.rb:42:in `create'", frame.fetch("raw")
   end
 

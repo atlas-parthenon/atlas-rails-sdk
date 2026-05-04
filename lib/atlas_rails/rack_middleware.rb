@@ -29,7 +29,7 @@ module AtlasRails
     def capture_request_exception(error, env, status)
       AtlasRails.capture_exception(
         error,
-        attributes: request_attributes(env, status).merge(exception_attributes(env)),
+        attributes: exception_attributes(env).merge(request_attributes(env, status)),
         event_id: exception_event_id(env)
       )
     rescue StandardError
@@ -37,13 +37,39 @@ module AtlasRails
     end
 
     def request_attributes(env, status)
+      method = request_method(env)
+      route = request_route(env)
+      controller = controller_name(env)
+      action = action_name(env)
+      request_id = request_id(env)
+      status_code = status.to_i
+      transaction = transaction_name(method, route, controller, action)
+
       {
-        "http.method" => request_method(env),
-        "http.route" => request_route(env),
-        "http.status_code" => status.to_i,
-        "rails.action" => action_name(env),
-        "rails.controller" => controller_name(env),
-        "rails.request_id" => request_id(env)
+        "http.method" => method,
+        "http.route" => route,
+        "http.status_code" => status_code,
+        "rails.action" => action,
+        "rails.controller" => controller,
+        "rails.request_id" => request_id,
+        "route" => route,
+        "transaction" => transaction,
+        "statusCode" => status_code,
+        "controller" => controller,
+        "action" => action,
+        "handled" => false,
+        "mechanism" => {
+          "type" => "rack",
+          "handled" => false
+        },
+        "request" => compact_hash(
+          "method" => method,
+          "route" => route,
+          "path" => request_path(env),
+          "url" => request_path(env),
+          "requestId" => request_id,
+          "userAgent" => present_string(env["HTTP_USER_AGENT"])
+        )
       }.compact
     end
 
@@ -98,6 +124,14 @@ module AtlasRails
       request_path(env)
     end
 
+    def transaction_name(method, route, controller, action)
+      if controller && action
+        return "#{controller}##{action}"
+      end
+
+      "#{method} #{route}"
+    end
+
     def rescued_exception(env)
       value = env["action_dispatch.exception"]
       value if value.is_a?(Exception)
@@ -112,6 +146,12 @@ module AtlasRails
 
       stripped = value.strip
       stripped.empty? ? nil : stripped
+    end
+
+    def compact_hash(values)
+      values.each_with_object({}) do |(key, value), result|
+        result[key] = value unless value.nil?
+      end
     end
   end
 end

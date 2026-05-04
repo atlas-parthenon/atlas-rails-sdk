@@ -31,13 +31,32 @@ module AtlasRails
     end
 
     def job_attributes(job)
-      {
-        "job.class" => class_name(job),
-        "job.id" => string_value(job, :job_id),
-        "job.queue" => string_value(job, :queue_name),
-        "job.executions" => numeric_value(job, :executions),
-        "job.priority" => numeric_value(job, :priority)
-      }.compact.merge(exception_attributes(job))
+      name = class_name(job)
+      queue = string_value(job, :queue_name)
+      executions = numeric_value(job, :executions)
+      priority = numeric_value(job, :priority)
+      job_id = string_value(job, :job_id)
+
+      exception_attributes(job).merge({
+        "job.class" => name,
+        "job.id" => job_id,
+        "job.queue" => queue,
+        "job.executions" => executions,
+        "job.priority" => priority,
+        "transaction" => name,
+        "handled" => false,
+        "mechanism" => {
+          "type" => "active_job",
+          "handled" => false
+        },
+        "job" => {
+          "class" => name,
+          "id" => job_id,
+          "queue" => queue,
+          "executions" => executions,
+          "priority" => priority
+        }.compact
+      }.compact)
     end
 
     def exception_attributes(job)

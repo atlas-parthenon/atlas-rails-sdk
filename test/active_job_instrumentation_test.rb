@@ -61,8 +61,44 @@ class ActiveJobInstrumentationTest < Minitest::Test
     assert_equal "critical", attributes.fetch("job.queue")
     assert_equal 2, attributes.fetch("job.executions")
     assert_equal 5, attributes.fetch("job.priority")
+    assert_equal "SyncOrderJob", attributes.fetch("transaction")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "active_job", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "SyncOrderJob", attributes.fetch("job").fetch("class")
+    assert_equal "critical", attributes.fetch("job").fetch("queue")
+    assert_equal 2, attributes.fetch("job").fetch("executions")
+    assert_equal "ruby", attributes.fetch("contexts").fetch("runtime").fetch("name")
+    assert_equal "atlas.ruby.rails", attributes.fetch("sdk").fetch("name")
     assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
     assert_equal "rails-smoke-123-job", envelope.fetch("eventId")
+  end
+
+  def test_auto_capture_preserves_integration_semantics_over_custom_attributes
+    job_class = Class.new(FakeJob) do
+      def atlas_exception_attributes
+        {
+          "handled" => true,
+          "mechanism" => { "type" => "manual", "handled" => true },
+          "transaction" => "custom",
+          "job" => { "class" => "CustomJob" }
+        }
+      end
+    end
+    job = job_class.new(2, "job_123", 5, "critical")
+
+    assert_raises(RuntimeError) do
+      AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+        raise RuntimeError, "job failed"
+      end
+    end
+
+    attributes = AtlasRails.client.queue.to_a.first.fetch("attributes")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "active_job", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "SyncOrderJob", attributes.fetch("transaction")
+    assert_equal "SyncOrderJob", attributes.fetch("job").fetch("class")
   end
 
   def test_capture_failures_do_not_replace_job_exception

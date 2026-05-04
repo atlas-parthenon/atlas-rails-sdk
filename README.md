@@ -94,7 +94,9 @@ The Railtie captures:
 - Rails-rescued exceptions exposed at `action_dispatch.exception` when the response status is 5xx
 - ActiveJob perform exceptions and re-raises them
 
-Automatic capture adds request and job attributes such as `http.method`, `http.route`, `http.status_code`, `rails.controller`, `rails.action`, `rails.request_id`, `job.class`, `job.id`, and `job.queue`.
+Automatic capture adds request and job attributes such as `http.method`, `http.route`, `http.status_code`, `route`, `transaction`, `rails.controller`, `rails.action`, `rails.request_id`, `job.class`, `job.id`, `job.queue`, and bounded `request`/`job` context objects. The SDK also adds runtime, OS, SDK, package/module, release, environment, handled state, mechanism, and Sentry-compatible stack frame aliases to every normalized exception.
+
+The SDK does not capture request bodies, cookies, authorization headers, or raw user emails by default. Applications can pass explicit user or business context through `capture_exception` attributes when that is intentional.
 
 Automatic capture is best-effort. SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
 
@@ -169,8 +171,13 @@ The SDK sends this collector-facing shape:
       "stackFrames": [
         {
           "functionName": "create",
+          "function": "create",
           "fileName": "app/controllers/orders_controller.rb",
+          "filename": "app/controllers/orders_controller.rb",
           "lineNumber": 42,
+          "lineno": 42,
+          "inApp": true,
+          "in_app": true,
           "raw": "app/controllers/orders_controller.rb:42:in `create'"
         }
       ],
@@ -184,7 +191,53 @@ The SDK sends this collector-facing shape:
       },
       "attributes": {
         "framework": "rails",
+        "level": "error",
+        "platform": "ruby",
+        "environment": "development",
+        "release": "2026.05.03",
+        "serverName": "checkout-web-01",
+        "server_name": "checkout-web-01",
+        "handled": false,
+        "mechanism": {
+          "type": "rack",
+          "handled": false
+        },
+        "contexts": {
+          "runtime": {
+            "name": "ruby",
+            "version": "3.4.1"
+          },
+          "os": {
+            "name": "linux",
+            "machine": "aarch64"
+          }
+        },
+        "sdk": {
+          "name": "atlas.ruby.rails",
+          "version": "0.1.0",
+          "packages": [
+            { "name": "gem:rails", "version": "7.2.3.1" }
+          ]
+        },
+        "modules": {
+          "rails": "7.2.3.1"
+        },
+        "stackFrames": [
+          {
+            "functionName": "create",
+            "function": "create",
+            "fileName": "app/controllers/orders_controller.rb",
+            "filename": "app/controllers/orders_controller.rb",
+            "lineNumber": 42,
+            "lineno": 42,
+            "inApp": true,
+            "in_app": true,
+            "raw": "app/controllers/orders_controller.rb:42:in `create'"
+          }
+        ],
         "http.route": "/orders",
+        "route": "/orders",
+        "transaction": "orders#create",
         "rails.controller": "orders",
         "rails.action": "create"
       }

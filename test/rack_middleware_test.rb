@@ -32,7 +32,8 @@ class RackMiddlewareTest < Minitest::Test
       middleware.call(
         "PATH_INFO" => "/orders/123",
         "REQUEST_METHOD" => "POST",
-        "action_dispatch.request_id" => "req_123"
+        "action_dispatch.request_id" => "req_123",
+        "HTTP_USER_AGENT" => "RailsSmoke/1.0"
       )
     end
 
@@ -46,6 +47,22 @@ class RackMiddlewareTest < Minitest::Test
     assert_equal "orders", attributes.fetch("rails.controller")
     assert_equal "create", attributes.fetch("rails.action")
     assert_equal "req_123", attributes.fetch("rails.request_id")
+    assert_equal "/orders/:id", attributes.fetch("route")
+    assert_equal "orders#create", attributes.fetch("transaction")
+    assert_equal 500, attributes.fetch("statusCode")
+    assert_equal "orders", attributes.fetch("controller")
+    assert_equal "create", attributes.fetch("action")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "rack", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "POST", attributes.fetch("request").fetch("method")
+    assert_equal "/orders/:id", attributes.fetch("request").fetch("route")
+    assert_equal "/orders/123", attributes.fetch("request").fetch("path")
+    assert_equal "req_123", attributes.fetch("request").fetch("requestId")
+    assert_equal "RailsSmoke/1.0", attributes.fetch("request").fetch("userAgent")
+    assert_equal "ruby", attributes.fetch("contexts").fetch("runtime").fetch("name")
+    assert_equal "atlas.ruby.rails", attributes.fetch("sdk").fetch("name")
+    assert attributes.fetch("modules").is_a?(Hash)
     assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
     assert_equal "rails-smoke-123-unhandled", envelope.fetch("eventId")
   end
@@ -67,7 +84,36 @@ class RackMiddlewareTest < Minitest::Test
     envelope = AtlasRails.client.queue.to_a.first
     assert_equal "rescued", envelope.fetch("message")
     assert_equal "/error", envelope.fetch("attributes").fetch("http.route")
+    assert_equal "GET /error", envelope.fetch("attributes").fetch("transaction")
+    assert_equal false, envelope.fetch("attributes").fetch("handled")
     assert_equal 500, envelope.fetch("attributes").fetch("http.status_code")
+  end
+
+  def test_auto_capture_preserves_integration_semantics_over_custom_attributes
+    app = lambda do |env|
+      env["atlas.exception_attributes"] = {
+        "handled" => true,
+        "mechanism" => { "type" => "manual", "handled" => true },
+        "transaction" => "custom",
+        "request" => { "body" => "secret" }
+      }
+      raise RuntimeError, "boom"
+    end
+    middleware = AtlasRails::RackMiddleware.new(app)
+
+    assert_raises(RuntimeError) do
+      middleware.call(
+        "PATH_INFO" => "/orders/123",
+        "REQUEST_METHOD" => "POST"
+      )
+    end
+
+    attributes = AtlasRails.client.queue.to_a.first.fetch("attributes")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "rack", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "POST /orders/123", attributes.fetch("transaction")
+    assert_nil attributes.fetch("request")["body"]
   end
 
   def test_ignores_rescued_non_5xx_exception
