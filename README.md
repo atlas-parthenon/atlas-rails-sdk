@@ -1,24 +1,14 @@
 # Atlas Rails SDK
 
-`atlas-rails-sdk` sends Rails telemetry to a local Atlas collector.
+`atlas-rails-sdk` sends exception telemetry from Rails and Ruby code to a local Atlas collector.
 
-The collector owns the Atlas installation credentials, lease exchange, ordered
-batch uploads, and receipt-chain semantics. The Rails app only needs to know
-how to reach the collector.
-
-The default integration shape is Datadog-like: install once, configure once,
-and let the gem auto-instrument the common Rails surfaces. Manual spans are
-for custom work, not baseline request wiring.
+The Rails process sends normalized exception envelopes to `POST /v1/exceptions` on the collector. The collector owns Atlas installation credentials and forwards accepted batches to Atlas.
 
 ## Install
-
-Add the gem to your Rails app:
 
 ```rb
 gem "atlas-rails-sdk"
 ```
-
-Then install dependencies:
 
 ```sh
 bundle install
@@ -26,203 +16,238 @@ bundle install
 
 ## Configure
 
-Add these env vars to the Rails app:
+Required in the Rails app:
+
+```sh
+ATLAS_SERVICE_NAME=checkout-api
+```
+
+Optional:
 
 ```sh
 ATLAS_COLLECTOR_URL=http://127.0.0.1:4319
-ATLAS_SERVICE_NAME=checkout-api
-ATLAS_DEPLOYMENT_ENVIRONMENT=production
+ATLAS_SERVICE_NAMESPACE=commerce
+ATLAS_DEPLOYMENT_ENVIRONMENT=development
+ATLAS_RELEASE_VERSION=2026.05.03
+ATLAS_COMMIT_SHA=abc123
+ATLAS_SDK_ENABLED=true
 ```
 
-Optional metadata:
+The Rails app must not hold `ATLAS_INSTALLATION_ID` or `ATLAS_INSTALLATION_SECRET`. Those belong to the collector process.
 
-```sh
-ATLAS_SERVICE_NAMESPACE=storefront
-ATLAS_SERVICE_VERSION=2026-04-22
-ATLAS_RELEASE_VERSION=2026.04.22
-ATLAS_REPO=github.com/acme/checkout
-ATLAS_COMMIT_SHA=abc123def456
-```
-
-With those env vars present, the SDK can boot without an initializer.
-
-The collector process, not the Rails app, holds:
-
-```sh
-ATLAS_INGEST_BASE_URL=https://atlas.example.com
-ATLAS_INSTALLATION_ID=inst_...
-ATLAS_INSTALLATION_SECRET=atlasins_...
-```
-
-## Optional Initializer
-
-Use an initializer only if you want extra metadata or non-default batch
-behavior:
+You can also configure explicitly:
 
 ```rb
-# config/initializers/atlas.rb
-AtlasRails.init do |config|
-  config.deployment_environment = ENV.fetch("ATLAS_DEPLOYMENT_ENVIRONMENT", Rails.env)
-  config.resource_attrs = {
-    component: "checkout"
-  }
-  config.scope_attrs = {
-    team: "payments"
-  }
-  config.flush_interval_ms = 1_000
+AtlasRails.configure do |config|
+  config.collector_url = ENV.fetch("ATLAS_COLLECTOR_URL", "http://127.0.0.1:4319")
+  config.service_name = ENV.fetch("ATLAS_SERVICE_NAME")
+  config.deployment_environment = Rails.env
 end
 ```
 
-If you prefer Rails config over direct initialization, the Railtie also reads
-`config.atlas.*` from `config/application.rb`.
-
-## Instrumentation
-
-The Railtie auto-instruments these Rails surfaces:
-
-- Rack request roots
-- controller actions
-- ActionView renders
-- ActiveRecord SQL
-- `ActiveJob` enqueue and perform
-- native Sidekiq enqueue and perform
-- Redis commands
-- outbound Net::HTTP and Faraday requests
-
-Once the gem is installed and configured, controllers and jobs do not need
-wrapper code just to get baseline telemetry.
+Inside a Rails app you can use `config.atlas`:
 
 ```rb
-class OrdersController < ApplicationController
-  def create
-    AtlasRails.capture_log(
-      body_text: "creating order",
-      event_attrs: {
-        order_id: params[:id]
-      }
-    )
-
-    render json: OrderCreator.call(params)
+module Checkout
+  class Application < Rails::Application
+    config.atlas.service_name = "checkout-api"
+    config.atlas.service_namespace = "commerce"
+    config.atlas.deployment_environment = Rails.env
   end
 end
 ```
 
-Custom work inside a request, controller action, or job can still add child
-spans:
+When Rails is present, the Railtie installs request and ActiveJob exception capture after configuration.
+
+## Manual Capture
 
 ```rb
-result = AtlasRails.with_span(operation_name: "order_creator.call", span_kind: "internal") do
-  OrderCreator.call(params)
-end
-```
-
-`ActiveJob` performs are auto-instrumented too. The gem serializes the active
-`traceparent` at enqueue time, then restores it when the job runs:
-
-```rb
-class SyncOrderJob < ApplicationJob
-  def perform(order_id)
-    AtlasRails.capture_log(body_text: "syncing order", event_attrs: { order_id: order_id })
-    OrderSync.call(order_id)
-  end
-end
-```
-
-Use `AtlasRails.capture_exception` when the app rescues and suppresses an
-exception that should still be reported:
-
-```rb
+begin
+  Checkout.call
 rescue PaymentGateway::Declined => error
-  AtlasRails.capture_exception(error, event_attrs: { order_id: params[:id] })
-  render json: { error: "declined" }, status: :payment_required
-```
-
-## Trace Propagation
-
-Inbound Rails requests, controller actions, view renders, SQL, `ActiveJob`,
-native Sidekiq workers, Redis commands, Net::HTTP, and Faraday work are
-automatic.
-
-Net::HTTP and Faraday requests automatically create client spans and inject a
-W3C `traceparent` header. For other HTTP clients, forward the active span
-manually:
-
-```rb
-headers = {}
-
-if (context = AtlasRails.active_span_context)
-  headers["traceparent"] = AtlasRails.format_traceparent(context)
+  AtlasRails.capture_exception(
+    error,
+    attributes: {
+      "http.route" => "/orders",
+      "atlas.smoke_id" => ENV["SMOKE_ID"]
+    },
+    event_id: "stable-event-id"
+  )
+  raise
 end
 ```
 
-## Shutdown
-
-Long-lived web processes can rely on scheduled flushing plus immediate
-background flushes after exception capture. Atlas delivery is best-effort on
-the request and job path, so transport failures do not raise back into the host
-app. Short-lived scripts, jobs, or one-off tasks should flush before exit:
+`capture_exception` buffers the normalized envelope in memory. Use `flush` in scripts, tests, and short-lived jobs:
 
 ```rb
 AtlasRails.flush
 AtlasRails.shutdown
 ```
 
-## Runtime Contract
+`flush` posts queued exceptions to `POST /v1/exceptions`, then calls collector `POST /v1/flush`. If delivery fails, queued exceptions remain in memory for retry and `flush` raises.
 
-- The SDK buffers Atlas-native envelopes in memory and posts them to
-  `POST /v1/events` on the configured collector.
-- Explicit `flush` and `shutdown` calls also trigger the collector
-  `POST /v1/flush` route so short-lived processes can wait for delivery.
-- `capture_exception` serializes Ruby exceptions into Atlas exception fields and
-  sends them through the same batched transport.
-- Span APIs emit `trace_span` events with `traceId`, `spanId`, `parentSpanId`,
-  `spanKind`, `durationNs`, and exception, HTTP, or DB context.
-- Active span context uses `ActiveSupport::IsolatedExecutionState` so nested
-  Rails work inherits trace metadata automatically.
-- The Railtie installs Rack, controller, notification, and ActiveJob hooks so
-  requests, controller actions, renders, SQL, enqueues, and performs emit
-  spans without per-controller or per-job wrapper code.
-- If Sidekiq is loaded, the Railtie also adds client and server middleware so
-  non-ActiveJob Sidekiq workers emit producer and consumer spans without
-  touching worker code.
-- If the `redis` gem is loaded, the Railtie also instruments Redis client
-  commands as `client` spans with `dbSystem=redis`.
-- The Railtie also auto-instruments outbound Net::HTTP and Faraday requests as
-  client spans and injects `traceparent` automatically.
-- ActiveJob serialization carries the active `traceparent` so enqueued jobs
-  continue the current trace when they execute.
-- Atlas suppresses auto-instrumentation around collector traffic so the SDK
-  does not trace its own ingest transport.
-- Automatic request, controller, job, and worker instrumentation never blocks
-  the host app on Atlas delivery. Explicit `flush` and `shutdown` calls still
-  surface transport failures so scripts and operators can detect them.
-- The gem adds `resourceAttrs.framework = "rails"` by default. App-specific
-  attrs can extend or override that through `resource_attrs`.
+## Rails Auto-Capture
 
-## Public API
+The Railtie captures:
 
-- `AtlasRails.init`
-- `AtlasRails.configure`
-- `AtlasRails.capture_log`
-- `AtlasRails.capture_exception`
-- `AtlasRails.capture_metric`
-- `AtlasRails.capture_span`
-- `AtlasRails.start_span`
-- `AtlasRails.with_span`
-- `AtlasRails.flush`
-- `AtlasRails.shutdown`
-- `AtlasRails.active_span_context`
-- `AtlasRails.parse_traceparent`
-- `AtlasRails.format_traceparent`
+- unhandled request exceptions and re-raises them
+- Rails-rescued exceptions exposed at `action_dispatch.exception` when the response status is 5xx
+- ActiveJob perform exceptions and re-raises them
 
-## Current Limitation
+Automatic capture adds request and job attributes such as `http.method`, `http.route`, `http.status_code`, `route`, `transaction`, `rails.controller`, `rails.action`, `rails.request_id`, `job.class`, `job.id`, `job.queue`, and bounded `request`/`job` context objects. The SDK also adds runtime, OS, SDK, package/module, release, environment, handled state, mechanism, and Sentry-compatible stack frame aliases to every normalized exception.
 
-The gem still does not auto-instrument every Ruby client surface. Today
-Net::HTTP, Faraday, and Redis are automatic, but other HTTP clients and gRPC
-still need explicit instrumentation and header propagation.
+The SDK does not capture request bodies, cookies, authorization headers, or raw user emails by default. Applications can pass explicit user or business context through `capture_exception` attributes when that is intentional.
 
-## Maintainers
+Automatic capture is best-effort. SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
 
-Maintainer docs live in [docs/README.md](docs/README.md). Atlas maintainers
-should keep collector-to-Atlas transport changes aligned with the installation
-and ingest contract docs in the main Atlas repository.
+## Local Atlas Smoke
+
+The repo includes an embedded Rails fixture runner that exercises:
+
+- an unhandled controller exception
+- a handled manual `capture_exception`
+- an ActiveJob perform exception
+
+Start local Atlas gateway and worker from the Atlas repo, then provision fixture credentials before starting the collector:
+
+```sh
+cp .env.example .env
+docker compose up -d atlas-db atlas-gateway atlas-worker
+pnpm fixture:rails:provision
+```
+
+If you run provisioning again, restart the collector with the new `ATLAS_INSTALLATION_SECRET`; provisioning rotates the existing fixture secret.
+
+In the Atlas repo, use the printed collector exports and start the collector:
+
+```sh
+pnpm --filter @atlas/collector dev
+```
+
+In this SDK repo, use the printed Rails app exports and run the live smoke plus Atlas assertion:
+
+```sh
+ATLAS_REPO_PATH=/path/to/atlas bundle exec ruby bin/rails-atlas-smoke --smoke-id=local-smoke
+```
+
+`bin/rails-atlas-smoke` runs the Rails fixture twice with the same stable event IDs, then runs `pnpm fixture:rails:assert -- --smoke-id=<id>` in the Atlas repo. That verifies raw exception rows, `telemetry.exception.received`, issue occurrences, projected issues, and duplicate prevention.
+
+You can also run each step manually:
+
+```sh
+SMOKE_ID=local-smoke bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+```
+
+The smoke uses stable event IDs:
+
+- `rails-smoke-<smoke-id>-unhandled`
+- `rails-smoke-<smoke-id>-handled`
+- `rails-smoke-<smoke-id>-active-job`
+
+Each exception carries `atlas.smoke_id`, so Atlas can verify ingest and projection:
+
+```sh
+pnpm fixture:rails:assert -- --smoke-id=local-smoke
+```
+
+For a local SDK-only check that does not contact the collector:
+
+```sh
+ATLAS_SERVICE_NAME=fixture ATLAS_RAILS_SMOKE_SKIP_FLUSH=true bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+```
+
+## Envelope Contract
+
+The SDK sends this collector-facing shape:
+
+```json
+{
+  "exceptions": [
+    {
+      "eventId": "stable-event-id",
+      "type": "RuntimeError",
+      "message": "boom",
+      "stack": "RuntimeError: boom\napp/controllers/orders_controller.rb:42:in `create'",
+      "stackFrames": [
+        {
+          "functionName": "create",
+          "function": "create",
+          "fileName": "app/controllers/orders_controller.rb",
+          "filename": "app/controllers/orders_controller.rb",
+          "lineNumber": 42,
+          "lineno": 42,
+          "inApp": true,
+          "in_app": true,
+          "raw": "app/controllers/orders_controller.rb:42:in `create'"
+        }
+      ],
+      "occurredAt": "2026-05-03T12:30:00.000Z",
+      "service": {
+        "name": "checkout-api",
+        "namespace": "commerce",
+        "environment": "development",
+        "release": "2026.05.03",
+        "commitSha": "abc123"
+      },
+      "attributes": {
+        "framework": "rails",
+        "level": "error",
+        "platform": "ruby",
+        "environment": "development",
+        "release": "2026.05.03",
+        "serverName": "checkout-web-01",
+        "server_name": "checkout-web-01",
+        "handled": false,
+        "mechanism": {
+          "type": "rack",
+          "handled": false
+        },
+        "contexts": {
+          "runtime": {
+            "name": "ruby",
+            "version": "3.4.1"
+          },
+          "os": {
+            "name": "linux",
+            "machine": "aarch64"
+          }
+        },
+        "sdk": {
+          "name": "atlas.ruby.rails",
+          "version": "0.1.0",
+          "packages": [
+            { "name": "gem:rails", "version": "7.2.3.1" }
+          ]
+        },
+        "modules": {
+          "rails": "7.2.3.1"
+        },
+        "stackFrames": [
+          {
+            "functionName": "create",
+            "function": "create",
+            "fileName": "app/controllers/orders_controller.rb",
+            "filename": "app/controllers/orders_controller.rb",
+            "lineNumber": 42,
+            "lineno": 42,
+            "inApp": true,
+            "in_app": true,
+            "raw": "app/controllers/orders_controller.rb:42:in `create'"
+          }
+        ],
+        "http.route": "/orders",
+        "route": "/orders",
+        "transaction": "orders#create",
+        "rails.controller": "orders",
+        "rails.action": "create"
+      }
+    }
+  ]
+}
+```
+
+## Checks
+
+```sh
+bundle exec rake test
+```

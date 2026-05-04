@@ -1,0 +1,31 @@
+#!/usr/bin/env ruby
+
+$LOAD_PATH.unshift File.expand_path("../lib", __dir__)
+
+require "json"
+require "time"
+require_relative "../smoke/rails_fixture"
+
+def parse_args(args)
+  parsed = {}
+
+  args.each do |arg|
+    unless arg.start_with?("--")
+      raise ArgumentError, "Unexpected argument: #{arg}"
+    end
+
+    key, value = arg.delete_prefix("--").split("=", 2)
+    raise ArgumentError, "Expected --name=value argument, received #{arg}" unless key && value
+
+    parsed[key] = value
+  end
+
+  parsed
+end
+
+args = parse_args(ARGV)
+smoke_id = args["smoke-id"] || ENV["SMOKE_ID"] || "local-#{Time.now.utc.strftime("%Y%m%d%H%M%S")}"
+flush = ENV["ATLAS_RAILS_SMOKE_SKIP_FLUSH"] != "true"
+
+result = AtlasRailsSmoke.run(smoke_id: smoke_id, flush: flush)
+puts JSON.pretty_generate(result)

@@ -1,87 +1,63 @@
 module AtlasRails
   class Configuration
-    DEFAULT_RESOURCE_ATTRS = {
-      framework: "rails"
-    }.freeze
-
-    REQUIRED_ENV_VAR_NAMES = [
-      "ATLAS_COLLECTOR_URL"
-    ].freeze
+    DEFAULT_COLLECTOR_URL = "http://127.0.0.1:4319"
+    DEFAULT_MAX_QUEUE_SIZE = 100
+    DEFAULT_TIMEOUT_MS = 5_000
 
     attr_accessor(
       :commit_sha,
       :collector_url,
       :deployment_environment,
       :enabled,
-      :flush_interval_ms,
-      :headers,
       :http_adapter,
-      :max_batch_bytes,
-      :max_batch_events,
-      :release_version,
-      :repo,
-      :resource_attrs,
-      :scope_attrs,
-      :service_instance_id,
+      :max_queue_size,
+      :release,
       :service_name,
       :service_namespace,
-      :service_version,
       :timeout_ms
     )
 
-    def self.from_env(env = ENV, overrides = {})
-      configuration = new
-
-      configuration.collector_url =
-        read_string(overrides[:collector_url]) ||
-        read_string(env["ATLAS_COLLECTOR_URL"]) ||
-        read_string(env["ATLAS_FIXTURE_COLLECTOR_URL"])
-      configuration.service_name =
-        read_string(overrides[:service_name]) ||
-        read_string(env["ATLAS_SERVICE_NAME"]) ||
-        read_string(env["ATLAS_FIXTURE_SERVICE_NAME"])
-      configuration.service_namespace =
-        read_string(overrides[:service_namespace]) ||
-        read_string(env["ATLAS_SERVICE_NAMESPACE"]) ||
-        read_string(env["ATLAS_FIXTURE_SERVICE_NAMESPACE"])
-      configuration.service_version =
-        read_string(overrides[:service_version]) || read_string(env["ATLAS_SERVICE_VERSION"])
-      configuration.service_instance_id = read_string(overrides[:service_instance_id])
-      configuration.deployment_environment =
-        read_string(overrides[:deployment_environment]) ||
-        read_string(env["ATLAS_DEPLOYMENT_ENVIRONMENT"]) ||
-        read_string(env["ATLAS_FIXTURE_ENVIRONMENT"]) ||
-        read_string(env["RAILS_ENV"]) ||
-        read_string(env["RACK_ENV"]) ||
-        read_string(env["NODE_ENV"]) ||
-        "development"
-      configuration.release_version =
-        read_string(overrides[:release_version]) || read_string(env["ATLAS_RELEASE_VERSION"])
-      configuration.repo = read_string(overrides[:repo]) || read_string(env["ATLAS_REPO"])
-      configuration.commit_sha =
-        read_string(overrides[:commit_sha]) || read_string(env["ATLAS_COMMIT_SHA"])
-      configuration.headers = copy_hash(overrides[:headers]) || {}
-      configuration.timeout_ms = overrides[:timeout_ms]
-      configuration.flush_interval_ms = overrides[:flush_interval_ms]
-      configuration.max_batch_bytes = overrides[:max_batch_bytes]
-      configuration.max_batch_events = overrides[:max_batch_events]
-      configuration.resource_attrs =
-        merge_hash(configuration.resource_attrs, copy_hash(overrides[:resource_attrs]))
-      configuration.scope_attrs = copy_hash(overrides[:scope_attrs]) || {}
-      configuration.http_adapter = overrides[:http_adapter]
-      configuration.enabled = overrides.key?(:enabled) ? overrides[:enabled] : true
-
-      configuration
+    def self.from_env(env = ENV, rails_env: nil)
+      new(
+        collector_url: read_string(env["ATLAS_COLLECTOR_URL"]) || DEFAULT_COLLECTOR_URL,
+        service_name: read_string(env["ATLAS_SERVICE_NAME"]),
+        service_namespace: read_string(env["ATLAS_SERVICE_NAMESPACE"]),
+        deployment_environment: read_string(env["ATLAS_DEPLOYMENT_ENVIRONMENT"]) || rails_env,
+        release: read_string(env["ATLAS_RELEASE_VERSION"]),
+        commit_sha: read_string(env["ATLAS_COMMIT_SHA"]),
+        enabled: parse_enabled(env["ATLAS_SDK_ENABLED"])
+      )
     end
 
-    def initialize
-      @enabled = true
-      @headers = {}
-      @resource_attrs = DEFAULT_RESOURCE_ATTRS.dup
-      @scope_attrs = {}
+    def initialize(
+      collector_url: DEFAULT_COLLECTOR_URL,
+      service_name: nil,
+      service_namespace: nil,
+      deployment_environment: nil,
+      release: nil,
+      commit_sha: nil,
+      enabled: true,
+      max_queue_size: DEFAULT_MAX_QUEUE_SIZE,
+      timeout_ms: DEFAULT_TIMEOUT_MS,
+      http_adapter: nil
+    )
+      @collector_url = collector_url
+      @service_name = service_name
+      @service_namespace = service_namespace
+      @deployment_environment = deployment_environment
+      @release = release
+      @commit_sha = commit_sha
+      @enabled = enabled
+      @max_queue_size = max_queue_size
+      @timeout_ms = timeout_ms
+      @http_adapter = http_adapter
     end
 
-    def apply!(values = {})
+    def enabled?
+      @enabled != false
+    end
+
+    def apply!(values)
       values.each do |key, value|
         next if value.nil?
         next unless respond_to?("#{key}=")
@@ -93,59 +69,42 @@ module AtlasRails
     end
 
     def configured?
-      missing_env_vars.empty?
+      present_string?(collector_url) && present_string?(service_name)
     end
 
-    def missing_env_vars
-      missing = REQUIRED_ENV_VAR_NAMES.select { !present_string?(collector_url) }
-
+    def missing_configuration
+      missing = []
+      missing << "ATLAS_COLLECTOR_URL" unless present_string?(collector_url)
       missing << "ATLAS_SERVICE_NAME" unless present_string?(service_name)
       missing
     end
 
-    def to_client_options
-      if !enabled
-        raise ArgumentError, "AtlasRails is disabled for this process"
-      end
+    def validate!
+      return self unless enabled?
+      return self if configured?
 
-      unless configured?
-        raise ArgumentError, "AtlasRails is missing required configuration: #{missing_env_vars.join(', ')}"
-      end
+      raise ArgumentError, "AtlasRails is missing required configuration: #{missing_configuration.join(', ')}"
+    end
 
-      {
-        commit_sha: commit_sha,
-        collector_url: String(collector_url),
-        deployment_environment: deployment_environment,
-        flush_interval_ms: flush_interval_ms,
-        headers: copy_hash(headers) || {},
-        http_adapter: http_adapter,
-        max_batch_bytes: max_batch_bytes,
-        max_batch_events: max_batch_events,
-        release_version: release_version,
-        repo: repo,
-        resource_attrs: merge_hash(DEFAULT_RESOURCE_ATTRS, copy_hash(resource_attrs)) || {},
-        scope_attrs: copy_hash(scope_attrs) || {},
-        service_instance_id: service_instance_id,
-        service_name: String(service_name),
-        service_namespace: service_namespace,
-        service_version: service_version,
-        timeout_ms: timeout_ms
-      }
+    def service_context
+      validate!
+
+      compact_string_hash(
+        "name" => service_name,
+        "namespace" => service_namespace,
+        "environment" => deployment_environment,
+        "release" => release,
+        "commitSha" => commit_sha
+      )
     end
 
     class << self
       private
 
-      def copy_hash(value)
-        return nil unless value.is_a?(Hash)
+      def parse_enabled(value)
+        return true if value.nil?
 
-        value.dup
-      end
-
-      def merge_hash(defaults, incoming)
-        return defaults unless incoming
-
-        defaults.merge(incoming)
+        !%w[0 false no off].include?(value.to_s.strip.downcase)
       end
 
       def read_string(value)
@@ -158,20 +117,14 @@ module AtlasRails
 
     private
 
+    def compact_string_hash(values)
+      values.each_with_object({}) do |(key, value), result|
+        result[key] = value if present_string?(value)
+      end
+    end
+
     def present_string?(value)
       value.is_a?(String) && !value.strip.empty?
-    end
-
-    def copy_hash(value)
-      return nil unless value.is_a?(Hash)
-
-      value.dup
-    end
-
-    def merge_hash(defaults, incoming)
-      return defaults unless incoming
-
-      defaults.merge(incoming)
     end
   end
 end

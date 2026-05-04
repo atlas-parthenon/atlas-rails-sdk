@@ -1,92 +1,36 @@
-require "json"
 require "test_helper"
 
-class AtlasRailsActiveJobInstrumentationTest < Minitest::Test
-  FakeJob = Struct.new(:atlas_traceparent, :executions, :job_id, :priority, :queue_name, keyword_init: true) do
-    def serialize
-      {}
+class ActiveJobInstrumentationTest < Minitest::Test
+  FakeJob = Struct.new(:executions, :job_id, :priority, :queue_name) do
+    def self.name
+      "SyncOrderJob"
     end
 
-    def deserialize(job_data)
-      @deserialized_payload = job_data
+    def atlas_exception_attributes
+      {
+        "atlas.smoke_id" => "smoke-123"
+      }
+    end
+
+    def atlas_exception_event_id
+      "rails-smoke-123-job"
     end
   end
 
   def setup
     AtlasRails.reset!
-    @calls = []
-    AtlasRails.init(
-      collector_url: "http://collector.test",
-      http_adapter: method(:fake_collector_http_adapter),
-      service_name: "checkout-api"
-    )
+    @collector = FakeCollector.new
+    AtlasRails.configuration = configuration(http_adapter: @collector)
   end
 
   def teardown
     AtlasRails.reset!
   end
 
-  def test_job_extensions_serialize_and_restore_traceparent
-    context = AtlasRails::SpanContext.new(
-      trace_flags: "01",
-      trace_id: AtlasRails.create_trace_id,
-      span_id: AtlasRails.create_span_id
-    )
-    job_class = Class.new(FakeJob) do
-      prepend AtlasRails::ActiveJobInstrumentation::JobExtensions
-
-      def self.name
-        "SyncOrderJob"
-      end
-    end
-    payload = nil
-    restored_job = job_class.new
-
-    AtlasRails::Tracing.with_active_span_context(
-      AtlasRails::ActiveSpanContext.new(
-        operation_name: "orders#create",
-        span_id: context.span_id,
-        trace_flags: context.trace_flags,
-        trace_id: context.trace_id
-      )
-    ) do
-      payload = job_class.new.serialize
-    end
-
-    restored_job.deserialize(payload)
-
-    assert_equal AtlasRails.format_traceparent(context), payload["atlas_traceparent"]
-    assert_equal payload["atlas_traceparent"], restored_job.atlas_traceparent
-  end
-
-  def test_active_job_wrapper_emits_consumer_span_and_correlates_nested_logs
-    job = build_job
-
-    AtlasRails::ActiveJobInstrumentation.with_span(job) do
-      AtlasRails.capture_log(body_text: "inside job")
-    end
-    AtlasRails.flush
-
-    events = decode_collector_body(@calls[0][:body])[:events]
-    log_event = events.find { |event| event[:signalType] == "log_record" }
-    span_event = events.find { |event| event[:signalType] == "trace_span" }
-
-    assert_equal "SyncOrderJob#perform", span_event[:operationName]
-    assert_equal "consumer", span_event[:spanKind]
-    assert_equal "inside job", log_event[:bodyText]
-    assert_equal "critical", span_event[:eventAttrs][:queue_name]
-    assert_equal span_event[:traceId], log_event[:traceId]
-    assert_equal span_event[:spanId], log_event[:spanId]
-  end
-
-  def test_install_registers_enqueue_and_perform_callbacks
+  def test_install_registers_perform_callback
     base = Class.new do
       class << self
-        attr_reader :enqueue_callback, :perform_callback
-
-        def around_enqueue(&block)
-          @enqueue_callback = block
-        end
+        attr_reader :perform_callback
 
         def around_perform(&block)
           @perform_callback = block
@@ -96,82 +40,90 @@ class AtlasRailsActiveJobInstrumentationTest < Minitest::Test
 
     AtlasRails::ActiveJobInstrumentation.install!(base)
 
-    refute_nil base.enqueue_callback
     refute_nil base.perform_callback
   end
 
-  def test_enqueue_wrapper_emits_producer_and_nested_consumer_spans
-    job = build_job
+  def test_captures_perform_exception_with_job_metadata_and_reraises
+    job = FakeJob.new(2, "job_123", 5, "critical")
 
-    AtlasRails.with_span(operation_name: "orders#create", span_kind: "server") do
-      AtlasRails::ActiveJobInstrumentation.with_enqueue_span(job) do
-        AtlasRails::ActiveJobInstrumentation.with_span(job) do
-          AtlasRails.capture_log(body_text: "inside enqueued job")
-        end
+    error = assert_raises(RuntimeError) do
+      AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+        raise RuntimeError, "job failed"
       end
     end
-    AtlasRails.flush
-
-    batch = decode_collector_body(@calls[0][:body])
-    enqueue_span =
-      batch[:events].find do |event|
-        event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderJob#enqueue"
-      end
-    perform_span =
-      batch[:events].find do |event|
-        event[:signalType] == "trace_span" && event[:operationName] == "SyncOrderJob#perform"
-      end
-    log_event =
-      batch[:events].find do |event|
-        event[:signalType] == "log_record" && event[:bodyText] == "inside enqueued job"
-      end
-
-    assert_equal "producer", enqueue_span[:spanKind]
-    assert_equal "critical", enqueue_span[:eventAttrs][:queue_name]
-    assert_equal "consumer", perform_span[:spanKind]
-    assert_equal enqueue_span[:traceId], perform_span[:traceId]
-    assert_equal enqueue_span[:spanId], perform_span[:parentSpanId]
-    assert_equal perform_span[:traceId], log_event[:traceId]
-    assert_equal perform_span[:spanId], log_event[:spanId]
-  end
-
-  def test_active_job_wrapper_captures_unhandled_exceptions
-    job = build_job
-
-    error =
-      assert_raises(StandardError) do
-        AtlasRails::ActiveJobInstrumentation.with_span(job) do
-          raise StandardError, "job failed"
-        end
-      end
 
     assert_equal "job failed", error.message
-    AtlasRails.flush
-
-    events = decode_collector_body(@calls[0][:body])[:events]
-    exception_event = events.find { |event| event[:signalType] == "log_record" }
-    span_event = events.find { |event| event[:signalType] == "trace_span" }
-
-    assert_equal "SyncOrderJob#perform", span_event[:operationName]
-    assert_equal "error", span_event[:statusCode]
-    assert_equal "StandardError", span_event[:exceptionType]
-    assert_equal "StandardError", exception_event[:exceptionType]
-    assert_equal span_event[:traceId], exception_event[:traceId]
-    assert_equal span_event[:spanId], exception_event[:spanId]
+    envelope = AtlasRails.client.queue.to_a.first
+    attributes = envelope.fetch("attributes")
+    assert_equal "RuntimeError", envelope.fetch("type")
+    assert_equal "SyncOrderJob", attributes.fetch("job.class")
+    assert_equal "job_123", attributes.fetch("job.id")
+    assert_equal "critical", attributes.fetch("job.queue")
+    assert_equal 2, attributes.fetch("job.executions")
+    assert_equal 5, attributes.fetch("job.priority")
+    assert_equal "SyncOrderJob", attributes.fetch("transaction")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "active_job", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "SyncOrderJob", attributes.fetch("job").fetch("class")
+    assert_equal "critical", attributes.fetch("job").fetch("queue")
+    assert_equal 2, attributes.fetch("job").fetch("executions")
+    assert_equal "ruby", attributes.fetch("contexts").fetch("runtime").fetch("name")
+    assert_equal "atlas.ruby.rails", attributes.fetch("sdk").fetch("name")
+    assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
+    assert_equal "rails-smoke-123-job", envelope.fetch("eventId")
   end
 
-  private
-
-  def build_job
-    Class.new(FakeJob) do
-      def self.name
-        "SyncOrderJob"
+  def test_auto_capture_preserves_integration_semantics_over_custom_attributes
+    job_class = Class.new(FakeJob) do
+      def atlas_exception_attributes
+        {
+          "handled" => true,
+          "mechanism" => { "type" => "manual", "handled" => true },
+          "transaction" => "custom",
+          "job" => { "class" => "CustomJob" }
+        }
       end
-    end.new(
-      executions: 2,
-      job_id: "job_123",
-      priority: 5,
-      queue_name: "critical"
-    )
+    end
+    job = job_class.new(2, "job_123", 5, "critical")
+
+    assert_raises(RuntimeError) do
+      AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+        raise RuntimeError, "job failed"
+      end
+    end
+
+    attributes = AtlasRails.client.queue.to_a.first.fetch("attributes")
+    assert_equal false, attributes.fetch("handled")
+    assert_equal "active_job", attributes.fetch("mechanism").fetch("type")
+    assert_equal false, attributes.fetch("mechanism").fetch("handled")
+    assert_equal "SyncOrderJob", attributes.fetch("transaction")
+    assert_equal "SyncOrderJob", attributes.fetch("job").fetch("class")
+  end
+
+  def test_capture_failures_do_not_replace_job_exception
+    AtlasRails.configuration = configuration(max_queue_size: 0, http_adapter: @collector)
+    job = FakeJob.new(1, "job_123", nil, "default")
+
+    error = assert_raises(RuntimeError) do
+      AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+        raise RuntimeError, "job failed"
+      end
+    end
+
+    assert_equal "job failed", error.message
+  end
+
+  def test_inert_when_disabled
+    AtlasRails.configuration = configuration(enabled: false, http_adapter: @collector)
+    job = FakeJob.new(1, "job_123", nil, "default")
+
+    assert_raises(RuntimeError) do
+      AtlasRails::ActiveJobInstrumentation.with_exception_capture(job) do
+        raise RuntimeError, "job failed"
+      end
+    end
+
+    assert_empty AtlasRails.client.queue.to_a
   end
 end

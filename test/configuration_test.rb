@@ -1,78 +1,64 @@
 require "test_helper"
 
-class AtlasRailsConfigurationTest < Minitest::Test
-  def test_from_env_reads_shared_atlas_environment_variables
-    configuration = AtlasRails::Configuration.from_env(
+class ConfigurationTest < Minitest::Test
+  def test_reads_env_contract
+    config = AtlasRails::Configuration.from_env(
       {
-        "ATLAS_COLLECTOR_URL" => " http://127.0.0.1:4319 ",
+        "ATLAS_COLLECTOR_URL" => "http://collector.test",
+        "ATLAS_SERVICE_NAME" => "checkout-api",
+        "ATLAS_SERVICE_NAMESPACE" => "commerce",
+        "ATLAS_DEPLOYMENT_ENVIRONMENT" => "staging",
+        "ATLAS_RELEASE_VERSION" => "2026.05.03",
         "ATLAS_COMMIT_SHA" => "abc123",
-        "ATLAS_DEPLOYMENT_ENVIRONMENT" => " production ",
-        "ATLAS_RELEASE_VERSION" => "2026.04.22",
-        "ATLAS_REPO" => "atlas-parthenon/atlas",
-        "ATLAS_SERVICE_NAME" => " rails-api ",
-        "ATLAS_SERVICE_NAMESPACE" => "spacetagram",
-        "ATLAS_SERVICE_VERSION" => "1.2.3"
+        "ATLAS_SDK_ENABLED" => "true"
       }
     )
 
-    assert configuration.configured?
-    assert_equal "http://127.0.0.1:4319", configuration.collector_url
-    assert_equal "rails-api", configuration.service_name
-    assert_equal "production", configuration.deployment_environment
-    assert_equal "abc123", configuration.commit_sha
-    assert_equal "1.2.3", configuration.service_version
-    assert_equal({ framework: "rails" }, configuration.resource_attrs)
+    assert_equal "http://collector.test", config.collector_url
+    assert_equal "checkout-api", config.service_name
+    assert_equal "commerce", config.service_namespace
+    assert_equal "staging", config.deployment_environment
+    assert_equal "2026.05.03", config.release
+    assert_equal "abc123", config.commit_sha
+    assert config.enabled?
   end
 
-  def test_from_env_merges_default_resource_attrs_with_overrides
-    configuration = AtlasRails::Configuration.from_env(
+  def test_defaults_collector_url_and_disabled_flag
+    config = AtlasRails::Configuration.from_env(
       {
-        "ATLAS_COLLECTOR_URL" => "http://127.0.0.1:4319",
-        "ATLAS_SERVICE_NAME" => "rails-api"
-      },
-      {
-        resource_attrs: {
-          component: "checkout"
-        }
+        "ATLAS_SERVICE_NAME" => "checkout-api",
+        "ATLAS_SDK_ENABLED" => "0"
       }
     )
+
+    assert_equal "http://127.0.0.1:4319", config.collector_url
+    refute config.enabled?
+  end
+
+  def test_validate_requires_service_name_when_enabled
+    error = assert_raises(ArgumentError) do
+      AtlasRails::Configuration.new.validate!
+    end
+
+    assert_includes error.message, "ATLAS_SERVICE_NAME"
+  end
+
+  def test_service_context_uses_collector_envelope_keys
+    context = configuration(
+      service_namespace: "commerce",
+      release: "2026.05.03",
+      commit_sha: "abc123"
+    ).service_context
 
     assert_equal(
       {
-        component: "checkout",
-        framework: "rails"
+        "name" => "checkout-api",
+        "namespace" => "commerce",
+        "environment" => "test",
+        "release" => "2026.05.03",
+        "commitSha" => "abc123"
       },
-      configuration.resource_attrs
+      context
     )
-  end
-
-  def test_to_client_options_preserves_default_framework_attr_after_direct_assignment
-    configuration = AtlasRails::Configuration.from_env(
-      {
-        "ATLAS_COLLECTOR_URL" => "http://127.0.0.1:4319",
-        "ATLAS_SERVICE_NAME" => "rails-api"
-      }
-    )
-
-    configuration.resource_attrs = {
-      component: "checkout"
-    }
-
-    assert_equal(
-      {
-        component: "checkout",
-        framework: "rails"
-      },
-      configuration.to_client_options[:resource_attrs]
-    )
-  end
-
-  def test_missing_configuration_reports_required_env_vars
-    configuration = AtlasRails::Configuration.from_env(
-      {}
-    )
-
-    refute configuration.configured?
-    assert_equal ["ATLAS_COLLECTOR_URL", "ATLAS_SERVICE_NAME"], configuration.missing_env_vars
   end
 end

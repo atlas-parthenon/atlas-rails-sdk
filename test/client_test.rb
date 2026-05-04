@@ -1,125 +1,121 @@
 require "test_helper"
 
-class AtlasRailsClientTest < Minitest::Test
-  def setup
-    @calls = []
-    @client = AtlasRails::Client.new(
-      collector_url: "http://collector.test",
-      http_adapter: method(:fake_collector_http_adapter),
-      service_name: "checkout-api"
+class ClientTest < Minitest::Test
+  def test_capture_exception_enqueues_collector_envelope
+    client = AtlasRails::Client.new(configuration)
+
+    envelope = client.capture_exception(StandardError.new("boom"), attributes: { "atlas.smoke_id" => "smoke-1" })
+
+    assert_collector_exception_shape envelope
+    assert_equal 1, client.pending_count
+    assert_equal "smoke-1", envelope.fetch("attributes").fetch("atlas.smoke_id")
+  end
+
+  def test_flush_posts_exceptions_and_collector_flush
+    collector = FakeCollector.new(
+      [
+        { status: 202, body: JSON.generate("accepted" => 1) },
+        { status: 202, body: JSON.generate("queued" => 0) }
+      ]
     )
+    client = AtlasRails::Client.new(configuration(http_adapter: collector))
+    client.capture_exception(StandardError.new("boom"), event_id: "event-123")
+
+    assert client.flush
+
+    assert_equal 0, client.pending_count
+    assert_equal ["http://127.0.0.1:4319/v1/exceptions", "http://127.0.0.1:4319/v1/flush"],
+      collector.calls.map { |call| call.fetch(:url) }
+    exception_body = decode_json(collector.calls.first.fetch(:body))
+    assert_equal "event-123", exception_body.fetch("exceptions").first.fetch("eventId")
   end
 
-  def test_flush_posts_logs_and_exceptions_to_the_collector
-    @client.capture_log(body_text: "started checkout")
-    @client.capture_exception(
-      StandardError.new("payment timeout"),
-      http_method: "POST",
-      http_route: "/checkout"
+  def test_failed_delivery_keeps_events_queued_for_retry
+    collector = FakeCollector.new(
+      [
+        { status: 503, body: JSON.generate("error" => { "message" => "gateway unavailable" }) }
+      ]
     )
-    @client.flush
+    client = AtlasRails::Client.new(configuration(http_adapter: collector))
+    client.capture_exception(StandardError.new("boom"), event_id: "event-123")
 
-    assert_equal ["http://collector.test/v1/events", "http://collector.test/v1/flush"], @calls.map { |call| call[:url] }
-
-    events = decode_collector_body(@calls[0][:body])[:events]
-
-    assert_equal 2, events.length
-    assert_equal "started checkout", events[0][:bodyText]
-    assert_equal "StandardError", events[1][:exceptionType]
-    assert_equal "/checkout", events[1][:httpRoute]
-  end
-
-  def test_shutdown_flushes_pending_events
-    @client.capture_log(body_text: "pending")
-    @client.shutdown
-
-    assert_equal 2, @calls.length
-    assert_equal "http://collector.test/v1/events", @calls[0][:url]
-    assert_equal "http://collector.test/v1/flush", @calls[1][:url]
-  end
-
-  def test_capture_exception_does_not_raise_when_background_flush_fails
-    client = AtlasRails::Client.new(
-      collector_url: "http://collector.test",
-      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
-        raise StandardError, "Atlas collector request timed out after 5000ms" if url.end_with?("/v1/events")
-
-        {
-          body: JSON.generate(accepted: true, flushed: true),
-          status: 200
-        }
-      end,
-      service_name: "checkout-api"
-    )
-
-    assert_nil client.capture_exception(StandardError.new("payment timeout"))
-
-    flush_thread = client.instance_variable_get(:@scheduled_flush_thread)
-    flush_thread&.join
-
-    assert_equal 1, client.send(:queue_size)
-  end
-
-  def test_queue_threshold_flushes_in_background_without_raising
-    client = AtlasRails::Client.new(
-      collector_url: "http://collector.test",
-      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
-        if url.end_with?("/v1/events")
-          raise StandardError, "collector unavailable"
-        end
-
-        {
-          body: JSON.generate(accepted: true, flushed: true),
-          status: 200
-        }
-      end,
-      max_batch_events: 1,
-      service_name: "checkout-api"
-    )
-
-    assert_nil client.capture_log(body_text: "threshold event")
-
-    flush_thread = client.instance_variable_get(:@scheduled_flush_thread)
-    flush_thread&.join
-
-    assert_equal 1, client.send(:queue_size)
-  end
-
-  def test_capture_metric_uses_same_collector_transport
-    @client.capture_metric(
-      metric_name: "shopify.request.duration",
-      metric_unit: "ms",
-      operation_name: "getProducts",
-      point_attrs: {
-        route: "/products"
-      },
-      value_double: 42.5
-    )
-    @client.flush
-
-    event = decode_collector_body(@calls[0][:body])[:events].first
-
-    assert_equal "metric_point", event[:signalType]
-    assert_equal "shopify.request.duration", event[:metricName]
-    assert_equal 42.5, event[:valueDouble]
-  end
-
-  def test_with_span_propagates_active_context_to_nested_logs
-    @client.with_span(operation_name: "checkout.request", span_kind: "server") do
-      active = @client.active_span_context
-      refute_nil active
-
-      @client.capture_log(body_text: "inside span")
+    error = assert_raises(AtlasRails::Transport::Error) do
+      client.flush
     end
-    @client.flush
 
-    events = decode_collector_body(@calls[0][:body])[:events]
-    log_event = events.find { |event| event[:signalType] == "log_record" }
-    span_event = events.find { |event| event[:signalType] == "trace_span" }
+    assert_equal "gateway unavailable", error.message
+    assert_equal 1, client.pending_count
+    assert_equal "event-123", client.queue.to_a.first.fetch("eventId")
+  end
 
-    assert_equal "trace_span", span_event[:signalType]
-    assert_equal "log_record", log_event[:signalType]
-    assert_equal span_event[:traceId], log_event[:traceId]
-    assert_equal span_event[:spanId], log_event[:spanId]
+  def test_adapter_exceptions_keep_events_queued_for_retry
+    collector = FakeCollector.new([IOError.new("socket closed")])
+    client = AtlasRails::Client.new(configuration(http_adapter: collector))
+    client.capture_exception(StandardError.new("boom"), event_id: "event-123")
+
+    error = assert_raises(AtlasRails::Transport::Error) do
+      client.flush
+    end
+
+    assert_includes error.message, "socket closed"
+    assert_equal 1, client.pending_count
+    assert_equal "event-123", client.queue.to_a.first.fetch("eventId")
+  end
+
+  def test_collector_flush_failure_does_not_requeue_accepted_exceptions
+    collector = FakeCollector.new(
+      [
+        { status: 202, body: JSON.generate("accepted" => 1) },
+        { status: 500, body: JSON.generate("error" => { "message" => "flush failed" }) }
+      ]
+    )
+    client = AtlasRails::Client.new(configuration(http_adapter: collector))
+    client.capture_exception(StandardError.new("boom"), event_id: "event-123")
+
+    error = assert_raises(AtlasRails::Transport::Error) do
+      client.flush
+    end
+
+    assert_equal "flush failed", error.message
+    assert_equal 0, client.pending_count
+    assert_empty client.queue.to_a
+  end
+
+  def test_queue_max_count_is_enforced
+    client = AtlasRails::Client.new(configuration(max_queue_size: 1))
+    client.capture_exception(StandardError.new("first"))
+
+    assert_raises(AtlasRails::QueueFullError) do
+      client.capture_exception(StandardError.new("second"))
+    end
+  end
+
+  def test_disabled_client_is_inert
+    collector = FakeCollector.new
+    client = AtlasRails::Client.new(
+      AtlasRails::Configuration.new(enabled: false, collector_url: nil, http_adapter: collector)
+    )
+
+    assert_nil client.capture_exception(StandardError.new("boom"))
+    assert client.flush
+    assert_empty collector.calls
+  end
+
+  def test_shutdown_flushes_and_rejects_later_capture
+    collector = FakeCollector.new(
+      [
+        { status: 202, body: "{}" },
+        { status: 202, body: "{}" }
+      ]
+    )
+    client = AtlasRails::Client.new(configuration(http_adapter: collector))
+    client.capture_exception(StandardError.new("boom"))
+
+    assert client.shutdown
+
+    assert_equal 2, collector.calls.length
+    assert_raises(StandardError) do
+      client.capture_exception(StandardError.new("late"))
+    end
   end
 end

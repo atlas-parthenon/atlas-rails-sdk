@@ -1,75 +1,51 @@
-require "json"
 require "test_helper"
 
-class AtlasRailsTransportTest < Minitest::Test
-  def create_events
-    [
-      {
-        bodyText: "hello",
-        eventAttrs: {},
-        occurredAt: "2026-04-20T00:00:00.000Z",
-        resourceAttrs: {},
-        scopeAttrs: {},
-        serviceName: "checkout-api",
-        signalType: "log_record"
-      }
-    ]
+class TransportTest < Minitest::Test
+  def test_posts_exception_batches_to_collector_endpoint
+    collector = FakeCollector.new([{ status: 202, body: JSON.generate("accepted" => 1) }])
+    transport = AtlasRails::Transport.new(collector_url: "http://collector.test/", http_adapter: collector)
+
+    response = transport.post_exceptions([{ "eventId" => "event-123" }])
+
+    assert_equal({ "accepted" => 1 }, response)
+    call = collector.calls.first
+    assert_equal "http://collector.test/v1/exceptions", call.fetch(:url)
+    assert_equal "application/json", call.fetch(:headers).fetch("content-type")
+    assert_equal [{ "eventId" => "event-123" }], decode_json(call.fetch(:body)).fetch("exceptions")
   end
 
-  def test_sends_event_envelopes_and_reuses_custom_headers
-    request_body = nil
-    request_headers = nil
-    transport = AtlasRails::Transport.new(
-      collector_url: "http://collector.test/",
-      headers: {
-        "x-atlas-test" => "true"
-      },
-      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
-        request_body = body
-        request_headers = headers
+  def test_posts_flush_to_collector_flush_endpoint
+    collector = FakeCollector.new([{ status: 202, body: JSON.generate("queued" => 0) }])
+    transport = AtlasRails::Transport.new(collector_url: "http://collector.test", http_adapter: collector)
 
-        assert_equal "http://collector.test/v1/events", url
-        assert_equal 100, timeout_ms
-
-        {
-          body: JSON.generate(
-            accepted: true,
-            queuedEvents: 1
-          ),
-          status: 202
-        }
-      end,
-      timeout_ms: 100
-    )
-
-    response = transport.send_events(create_events)
-    decoded = JSON.parse(request_body, symbolize_names: true)
-
-    assert_equal true, response[:accepted]
-    assert_equal "true", request_headers["x-atlas-test"]
-    assert_equal "hello", decoded[:events].first[:bodyText]
+    assert_equal({ "queued" => 0 }, transport.flush)
+    assert_equal "http://collector.test/v1/flush", collector.calls.first.fetch(:url)
   end
 
-  def test_surfaces_api_errors_from_event_delivery
-    transport = AtlasRails::Transport.new(
-      collector_url: "http://collector.test",
-      http_adapter: lambda do |url:, body:, headers:, timeout_ms:|
-        assert_equal "http://collector.test/v1/events", url
-        assert_includes body, "hello"
-        assert_equal "application/json", headers["content-type"]
-        assert_equal 5_000, timeout_ms
-
+  def test_raises_collector_errors
+    collector = FakeCollector.new(
+      [
         {
-          body: JSON.generate(error: "collector unavailable"),
-          status: 503
+          status: 429,
+          body: JSON.generate("error" => { "message" => "Collector queue is full" })
         }
-      end
+      ]
     )
+    transport = AtlasRails::Transport.new(collector_url: "http://collector.test", http_adapter: collector)
 
-    error = assert_raises(StandardError) do
-      transport.send_events(create_events)
+    error = assert_raises(AtlasRails::Transport::Error) do
+      transport.post_exceptions([{ "eventId" => "event-123" }])
     end
+    assert_equal "Collector queue is full", error.message
+  end
 
-    assert_match(/collector unavailable/, error.message)
+  def test_suppresses_sdk_instrumentation_around_transport
+    collector = FakeCollector.new([{ status: 202, body: "{}" }])
+    transport = AtlasRails::Transport.new(collector_url: "http://collector.test", http_adapter: collector)
+
+    transport.flush
+
+    assert collector.calls.first.fetch(:suppressed)
+    refute AtlasRails.instrumentation_suppressed?
   end
 end
