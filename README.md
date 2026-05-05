@@ -98,7 +98,7 @@ Automatic capture adds request and job attributes such as `http.method`, `http.r
 
 The SDK does not capture request bodies, cookies, authorization headers, or raw user emails by default. Applications can pass explicit user or business context through `capture_exception` attributes when that is intentional.
 
-Automatic capture is best-effort. SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
+Automatic request and ActiveJob captures flush to the collector immediately. Automatic capture is best-effort: SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
 
 ## Local Atlas Smoke
 

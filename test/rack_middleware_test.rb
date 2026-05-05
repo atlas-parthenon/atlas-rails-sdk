@@ -38,7 +38,7 @@ class RackMiddlewareTest < Minitest::Test
     end
 
     assert_equal "boom", error.message
-    envelope = AtlasRails.client.queue.to_a.first
+    envelope = collector_exceptions(@collector).first
     assert_equal "RuntimeError", envelope.fetch("type")
     attributes = envelope.fetch("attributes")
     assert_equal "POST", attributes.fetch("http.method")
@@ -65,6 +65,8 @@ class RackMiddlewareTest < Minitest::Test
     assert attributes.fetch("modules").is_a?(Hash)
     assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
     assert_equal "rails-smoke-123-unhandled", envelope.fetch("eventId")
+    assert_empty AtlasRails.client.queue.to_a
+    assert_equal ["http://127.0.0.1:4319/v1/exceptions", "http://127.0.0.1:4319/v1/flush"], @collector.calls.map { |call| call.fetch(:url) }
   end
 
   def test_captures_rails_rescued_5xx_exception
@@ -81,7 +83,7 @@ class RackMiddlewareTest < Minitest::Test
     )
 
     assert_equal 500, status
-    envelope = AtlasRails.client.queue.to_a.first
+    envelope = collector_exceptions(@collector).first
     assert_equal "rescued", envelope.fetch("message")
     assert_equal "/error", envelope.fetch("attributes").fetch("http.route")
     assert_equal "GET /error", envelope.fetch("attributes").fetch("transaction")
@@ -108,7 +110,7 @@ class RackMiddlewareTest < Minitest::Test
       )
     end
 
-    attributes = AtlasRails.client.queue.to_a.first.fetch("attributes")
+    attributes = collector_exceptions(@collector).first.fetch("attributes")
     assert_equal false, attributes.fetch("handled")
     assert_equal "rack", attributes.fetch("mechanism").fetch("type")
     assert_equal false, attributes.fetch("mechanism").fetch("handled")

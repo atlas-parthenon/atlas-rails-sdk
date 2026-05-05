@@ -32,6 +32,7 @@ module AtlasRails
         attributes: exception_attributes(env).merge(request_attributes(env, status)),
         event_id: exception_event_id(env)
       )
+      AtlasRails.flush
     rescue StandardError
       nil
     end

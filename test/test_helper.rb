@@ -43,6 +43,11 @@ class Minitest::Test
     JSON.parse(body)
   end
 
+  def collector_exceptions(collector)
+    call = collector.calls.find { |entry| entry.fetch(:url).end_with?("/v1/exceptions") }
+    decode_json(call.fetch(:body)).fetch("exceptions")
+  end
+
   def assert_collector_exception_shape(envelope)
     assert_kind_of String, envelope.fetch("eventId")
     refute_empty envelope.fetch("eventId")
