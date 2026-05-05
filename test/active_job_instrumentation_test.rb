@@ -53,7 +53,7 @@ class ActiveJobInstrumentationTest < Minitest::Test
     end
 
     assert_equal "job failed", error.message
-    envelope = AtlasRails.client.queue.to_a.first
+    envelope = collector_exceptions(@collector).first
     attributes = envelope.fetch("attributes")
     assert_equal "RuntimeError", envelope.fetch("type")
     assert_equal "SyncOrderJob", attributes.fetch("job.class")
@@ -72,6 +72,8 @@ class ActiveJobInstrumentationTest < Minitest::Test
     assert_equal "atlas.ruby.rails", attributes.fetch("sdk").fetch("name")
     assert_equal "smoke-123", attributes.fetch("atlas.smoke_id")
     assert_equal "rails-smoke-123-job", envelope.fetch("eventId")
+    assert_empty AtlasRails.client.queue.to_a
+    assert_equal ["http://127.0.0.1:4319/v1/exceptions", "http://127.0.0.1:4319/v1/flush"], @collector.calls.map { |call| call.fetch(:url) }
   end
 
   def test_auto_capture_preserves_integration_semantics_over_custom_attributes
@@ -93,7 +95,7 @@ class ActiveJobInstrumentationTest < Minitest::Test
       end
     end
 
-    attributes = AtlasRails.client.queue.to_a.first.fetch("attributes")
+    attributes = collector_exceptions(@collector).first.fetch("attributes")
     assert_equal false, attributes.fetch("handled")
     assert_equal "active_job", attributes.fetch("mechanism").fetch("type")
     assert_equal false, attributes.fetch("mechanism").fetch("handled")

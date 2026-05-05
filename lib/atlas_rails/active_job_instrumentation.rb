@@ -26,6 +26,7 @@ module AtlasRails
 
     def capture_job_exception(error, job)
       AtlasRails.capture_exception(error, attributes: job_attributes(job), event_id: exception_event_id(job))
+      AtlasRails.flush
     rescue StandardError
       nil
     end
