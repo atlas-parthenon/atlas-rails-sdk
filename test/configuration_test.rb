@@ -10,7 +10,9 @@ class ConfigurationTest < Minitest::Test
         "ATLAS_DEPLOYMENT_ENVIRONMENT" => "staging",
         "ATLAS_RELEASE_VERSION" => "2026.05.03",
         "ATLAS_COMMIT_SHA" => "abc123",
-        "ATLAS_SDK_ENABLED" => "true"
+        "ATLAS_SDK_ENABLED" => "true",
+        "ATLAS_TIMEOUT_MS" => "2500",
+        "ATLAS_MAX_QUEUE_SIZE" => "25"
       }
     )
 
@@ -20,10 +22,12 @@ class ConfigurationTest < Minitest::Test
     assert_equal "staging", config.deployment_environment
     assert_equal "2026.05.03", config.release
     assert_equal "abc123", config.commit_sha
+    assert_equal 2500, config.timeout_ms
+    assert_equal 25, config.max_queue_size
     assert config.enabled?
   end
 
-  def test_defaults_collector_url_and_disabled_flag
+  def test_defaults_collector_url_queue_timeout_and_disabled_flag
     config = AtlasRails::Configuration.from_env(
       {
         "ATLAS_SERVICE_NAME" => "checkout-api",
@@ -32,7 +36,22 @@ class ConfigurationTest < Minitest::Test
     )
 
     assert_equal "http://127.0.0.1:4319", config.collector_url
+    assert_equal 5_000, config.timeout_ms
+    assert_equal 100, config.max_queue_size
     refute config.enabled?
+  end
+
+  def test_bounds_queue_and_timeout_env_values
+    config = AtlasRails::Configuration.from_env(
+      {
+        "ATLAS_SERVICE_NAME" => "checkout-api",
+        "ATLAS_TIMEOUT_MS" => "1",
+        "ATLAS_MAX_QUEUE_SIZE" => "20000"
+      }
+    )
+
+    assert_equal 100, config.timeout_ms
+    assert_equal 10_000, config.max_queue_size
   end
 
   def test_validate_requires_service_name_when_enabled

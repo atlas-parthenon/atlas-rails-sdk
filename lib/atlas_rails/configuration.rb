@@ -25,7 +25,9 @@ module AtlasRails
         deployment_environment: read_string(env["ATLAS_DEPLOYMENT_ENVIRONMENT"]) || rails_env,
         release: read_string(env["ATLAS_RELEASE_VERSION"]),
         commit_sha: read_string(env["ATLAS_COMMIT_SHA"]),
-        enabled: parse_enabled(env["ATLAS_SDK_ENABLED"])
+        enabled: parse_enabled(env["ATLAS_SDK_ENABLED"]),
+        max_queue_size: read_integer(env["ATLAS_MAX_QUEUE_SIZE"], default: DEFAULT_MAX_QUEUE_SIZE, min: 1, max: 10_000),
+        timeout_ms: read_integer(env["ATLAS_TIMEOUT_MS"], default: DEFAULT_TIMEOUT_MS, min: 100, max: 60_000)
       )
     end
 
@@ -112,6 +114,13 @@ module AtlasRails
 
         stripped = value.strip
         stripped.empty? ? nil : stripped
+      end
+
+      def read_integer(value, default:, min:, max:)
+        parsed = Integer(value || default)
+        [[parsed, min].max, max].min
+      rescue ArgumentError, TypeError
+        default
       end
     end
 
