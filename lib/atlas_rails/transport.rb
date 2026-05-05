@@ -7,7 +7,7 @@ module AtlasRails
     class Error < StandardError; end
 
     def initialize(collector_url:, http_adapter: nil, timeout_ms: Configuration::DEFAULT_TIMEOUT_MS)
-      @collector_url = collector_url.sub(%r{/+\z}, "")
+      @collector_url = trim_trailing_slashes(collector_url)
       @http_adapter = http_adapter
       @timeout_ms = timeout_ms
     end
@@ -31,6 +31,12 @@ module AtlasRails
     end
 
     private
+
+    def trim_trailing_slashes(url)
+      trimmed = url.to_s
+      trimmed = trimmed.delete_suffix("/") while trimmed.end_with?("/")
+      trimmed
+    end
 
     def request(url, body:, headers:)
       AtlasRails.suppress_instrumentation do
