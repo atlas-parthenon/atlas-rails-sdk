@@ -54,6 +54,17 @@ class ConfigurationTest < Minitest::Test
     assert_equal 10_000, config.max_queue_size
   end
 
+  def test_release_falls_back_to_app_version
+    config = AtlasRails::Configuration.from_env(
+      {
+        "ATLAS_SERVICE_NAME" => "checkout-api",
+        "APP_VERSION" => "2026.05.05"
+      }
+    )
+
+    assert_equal "2026.05.05", config.release
+  end
+
   def test_validate_requires_service_name_when_enabled
     error = assert_raises(ArgumentError) do
       AtlasRails::Configuration.new.validate!
