@@ -23,7 +23,7 @@ module AtlasRails
         service_name: read_string(env["ATLAS_SERVICE_NAME"]),
         service_namespace: read_string(env["ATLAS_SERVICE_NAMESPACE"]),
         deployment_environment: read_string(env["ATLAS_DEPLOYMENT_ENVIRONMENT"]) || rails_env,
-        release: read_string(env["ATLAS_RELEASE_VERSION"]),
+        release: read_string(env["ATLAS_RELEASE_VERSION"]) || read_string(env["APP_VERSION"]),
         commit_sha: read_string(env["ATLAS_COMMIT_SHA"]),
         enabled: parse_enabled(env["ATLAS_SDK_ENABLED"]),
         max_queue_size: read_integer(env["ATLAS_MAX_QUEUE_SIZE"], default: DEFAULT_MAX_QUEUE_SIZE, min: 1, max: 10_000),
