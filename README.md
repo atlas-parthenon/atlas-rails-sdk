@@ -1,8 +1,8 @@
 # Atlas Rails SDK
 
-`atlas-rails-sdk` sends exception telemetry from Rails and Ruby code to a local Atlas collector.
+`atlas-rails-sdk` sends exception telemetry from Rails and Ruby code to Atlas.
 
-The Rails process sends normalized exception envelopes to `POST /v1/exceptions` on the collector. The collector owns Atlas installation credentials and forwards accepted batches to Atlas.
+By default the Rails process reads `ATLAS_DSN`, strips credentials from the request URL, and sends normalized exception envelopes directly to Atlas gateway `POST /api/ingest/exceptions` with SDK installation credentials in headers. A local collector remains available as an explicit advanced deployment mode.
 
 ## Install
 
@@ -19,13 +19,13 @@ bundle install
 Required in the Rails app:
 
 ```sh
+ATLAS_DSN=https://<installation-id>:<installation-secret>@atlas.example.com/api/ingest/exceptions
 ATLAS_SERVICE_NAME=checkout-api
 ```
 
 Optional:
 
 ```sh
-ATLAS_COLLECTOR_URL=http://127.0.0.1:4319
 ATLAS_SERVICE_NAMESPACE=commerce
 ATLAS_DEPLOYMENT_ENVIRONMENT=development
 ATLAS_RELEASE_VERSION=2026.05.03
@@ -35,13 +35,18 @@ ATLAS_TIMEOUT_MS=5000
 ATLAS_MAX_QUEUE_SIZE=100
 ```
 
-The Rails app must not hold `ATLAS_INSTALLATION_ID` or `ATLAS_INSTALLATION_SECRET`. Those belong to the collector process.
+For advanced local collector deployments, set `ATLAS_COLLECTOR_URL` instead of `ATLAS_DSN`:
+
+```sh
+ATLAS_COLLECTOR_URL=http://127.0.0.1:4319
+ATLAS_SERVICE_NAME=checkout-api
+```
 
 You can also configure explicitly:
 
 ```rb
 AtlasRails.configure do |config|
-  config.collector_url = ENV.fetch("ATLAS_COLLECTOR_URL", "http://127.0.0.1:4319")
+  config.dsn = ENV.fetch("ATLAS_DSN")
   config.service_name = ENV.fetch("ATLAS_SERVICE_NAME")
   config.deployment_environment = Rails.env
 end
@@ -55,6 +60,7 @@ module Checkout
     config.atlas.service_name = "checkout-api"
     config.atlas.service_namespace = "commerce"
     config.atlas.deployment_environment = Rails.env
+    config.atlas.dsn = Rails.application.credentials.atlas_dsn
   end
 end
 ```
@@ -86,7 +92,7 @@ AtlasRails.flush
 AtlasRails.shutdown
 ```
 
-`flush` posts queued exceptions to `POST /v1/exceptions`, then calls collector `POST /v1/flush`. If delivery fails, queued exceptions remain in memory for retry and `flush` raises.
+In direct mode, `flush` posts queued exceptions to the gateway endpoint encoded in `ATLAS_DSN`. In collector mode, `flush` posts queued exceptions to `POST /v1/exceptions`, then calls collector `POST /v1/flush`. If delivery fails, queued exceptions remain in memory for retry and `flush` raises.
 
 ## Rails Auto-Capture
 
@@ -100,7 +106,7 @@ Automatic capture adds request and job attributes such as `http.method`, `http.r
 
 The SDK does not capture request bodies, cookies, authorization headers, or raw user emails by default. Applications can pass explicit user or business context through `capture_exception` attributes when that is intentional.
 
-Automatic request and ActiveJob captures flush to the collector immediately. Automatic capture is best-effort: SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces collector failures for scripts and tests.
+Automatic request and ActiveJob captures flush through the configured transport immediately. Automatic capture is best-effort: SDK queue or transport failures do not replace host app request or job failures. Explicit `flush` still surfaces transport failures for scripts and tests.
 
 ## Local Atlas Smoke
 
@@ -110,7 +116,7 @@ The repo includes an embedded Rails fixture runner that exercises:
 - a handled manual `capture_exception`
 - an ActiveJob perform exception
 
-Start local Atlas gateway and worker from the Atlas repo, then provision fixture credentials before starting the collector:
+Start local Atlas gateway and worker from the Atlas repo, then provision fixture credentials:
 
 ```sh
 cp .env.example .env
@@ -118,9 +124,9 @@ docker compose up -d atlas-db atlas-gateway atlas-worker
 pnpm fixture:rails:provision
 ```
 
-If you run provisioning again, restart the collector with the new `ATLAS_INSTALLATION_SECRET`; provisioning rotates the existing fixture secret.
+Provisioning prints an `ATLAS_DSN` for direct gateway mode. If you use collector mode instead, start the collector with the printed collector exports.
 
-In the Atlas repo, use the printed collector exports and start the collector:
+Collector mode:
 
 ```sh
 pnpm --filter @atlas/collector dev
@@ -155,12 +161,12 @@ pnpm fixture:rails:assert -- --smoke-id=local-smoke
 For a local SDK-only check that does not contact the collector:
 
 ```sh
-ATLAS_SERVICE_NAME=fixture ATLAS_RAILS_SMOKE_SKIP_FLUSH=true bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
+ATLAS_SERVICE_NAME=fixture ATLAS_DSN=https://installation:secret@gateway.test/api/ingest/exceptions ATLAS_RAILS_SMOKE_SKIP_FLUSH=true bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
 ```
 
 ## Envelope Contract
 
-The SDK sends this collector-facing shape:
+The SDK sends this exception envelope shape:
 
 ```json
 {

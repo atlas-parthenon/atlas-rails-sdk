@@ -46,6 +46,7 @@ class RailtieTest < Minitest::Test
     stdout, stderr, status = Open3.capture3(
       {
         "ATLAS_SERVICE_NAME" => "fixture",
+        "ATLAS_DSN" => "https://installation_123:ats_secret@gateway.test/api/ingest/exceptions",
         "ATLAS_RAILS_SMOKE_SKIP_FLUSH" => "true"
       },
       RbConfig.ruby,

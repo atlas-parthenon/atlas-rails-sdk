@@ -33,6 +33,7 @@ end
 class Minitest::Test
   def configuration(**overrides)
     AtlasRails::Configuration.new(
+      collector_url: "http://127.0.0.1:4319",
       service_name: "checkout-api",
       deployment_environment: "test",
       **overrides

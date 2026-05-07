@@ -76,7 +76,8 @@ class RailsFixtureApp < Rails::Application
   config.action_dispatch.show_exceptions = :none
   config.active_job.queue_adapter = :inline
   config.atlas.service_name = ENV.fetch("ATLAS_SERVICE_NAME")
-  config.atlas.collector_url = ENV.fetch("ATLAS_COLLECTOR_URL", "http://127.0.0.1:4319")
+  config.atlas.dsn = ENV["ATLAS_DSN"]
+  config.atlas.collector_url = ENV["ATLAS_COLLECTOR_URL"]
   config.atlas.service_namespace = ENV["ATLAS_SERVICE_NAMESPACE"]
   config.atlas.deployment_environment = ENV.fetch("ATLAS_DEPLOYMENT_ENVIRONMENT", Rails.env)
   config.atlas.release = ENV["ATLAS_RELEASE_VERSION"]

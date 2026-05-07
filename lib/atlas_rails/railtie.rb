@@ -7,6 +7,7 @@ module AtlasRails
 
     initializer "atlas_rails.configure" do |app|
       AtlasRails.configuration = Configuration.from_env(ENV, rails_env: Rails.env.to_s).apply!(
+        dsn: app.config.atlas.dsn,
         collector_url: app.config.atlas.collector_url,
         service_name: app.config.atlas.service_name,
         service_namespace: app.config.atlas.service_namespace,
