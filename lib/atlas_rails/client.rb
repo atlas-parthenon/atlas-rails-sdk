@@ -10,6 +10,7 @@ module AtlasRails
 
       @normalizer = ExceptionNormalizer.new(@configuration)
       @transport = Transport.new(
+        dsn: @configuration.dsn,
         collector_url: @configuration.collector_url,
         http_adapter: @configuration.http_adapter,
         timeout_ms: @configuration.timeout_ms

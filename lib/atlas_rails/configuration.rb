@@ -8,6 +8,7 @@ module AtlasRails
       :commit_sha,
       :collector_url,
       :deployment_environment,
+      :dsn,
       :enabled,
       :http_adapter,
       :max_queue_size,
@@ -19,7 +20,8 @@ module AtlasRails
 
     def self.from_env(env = ENV, rails_env: nil)
       new(
-        collector_url: read_string(env["ATLAS_COLLECTOR_URL"]) || DEFAULT_COLLECTOR_URL,
+        dsn: read_string(env["ATLAS_DSN"]),
+        collector_url: read_string(env["ATLAS_COLLECTOR_URL"]),
         service_name: read_string(env["ATLAS_SERVICE_NAME"]),
         service_namespace: read_string(env["ATLAS_SERVICE_NAMESPACE"]),
         deployment_environment: read_string(env["ATLAS_DEPLOYMENT_ENVIRONMENT"]) || rails_env,
@@ -32,7 +34,8 @@ module AtlasRails
     end
 
     def initialize(
-      collector_url: DEFAULT_COLLECTOR_URL,
+      dsn: nil,
+      collector_url: nil,
       service_name: nil,
       service_namespace: nil,
       deployment_environment: nil,
@@ -43,6 +46,7 @@ module AtlasRails
       timeout_ms: DEFAULT_TIMEOUT_MS,
       http_adapter: nil
     )
+      @dsn = dsn
       @collector_url = collector_url
       @service_name = service_name
       @service_namespace = service_namespace
@@ -71,13 +75,13 @@ module AtlasRails
     end
 
     def configured?
-      present_string?(collector_url) && present_string?(service_name)
+      present_string?(service_name) && transport_configured?
     end
 
     def missing_configuration
       missing = []
-      missing << "ATLAS_COLLECTOR_URL" unless present_string?(collector_url)
       missing << "ATLAS_SERVICE_NAME" unless present_string?(service_name)
+      missing << "ATLAS_DSN or ATLAS_COLLECTOR_URL" unless transport_configured?
       missing
     end
 
@@ -125,6 +129,10 @@ module AtlasRails
     end
 
     private
+
+    def transport_configured?
+      present_string?(dsn) || present_string?(collector_url)
+    end
 
     def compact_string_hash(values)
       values.each_with_object({}) do |(key, value), result|

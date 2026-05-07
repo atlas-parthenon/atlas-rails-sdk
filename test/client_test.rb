@@ -30,6 +30,26 @@ class ClientTest < Minitest::Test
     assert_equal "event-123", exception_body.fetch("exceptions").first.fetch("eventId")
   end
 
+  def test_flush_posts_direct_gateway_exceptions_without_collector_flush
+    gateway = FakeCollector.new([{ status: 202, body: JSON.generate("accepted" => 1) }])
+    client = AtlasRails::Client.new(
+      configuration(
+        dsn: "https://installation_123:ats_secret@gateway.test/api/ingest/exceptions",
+        http_adapter: gateway
+      )
+    )
+    client.capture_exception(StandardError.new("boom"), event_id: "event-123")
+
+    assert client.flush
+
+    assert_equal 0, client.pending_count
+    assert_equal ["https://gateway.test/api/ingest/exceptions"], gateway.calls.map { |call| call.fetch(:url) }
+    assert_equal "installation_123", gateway.calls.first.fetch(:headers).fetch("x-atlas-installation-id")
+    assert_equal "ats_secret", gateway.calls.first.fetch(:headers).fetch("x-atlas-installation-secret")
+    exception_body = decode_json(gateway.calls.first.fetch(:body))
+    assert_equal "event-123", exception_body.fetch("exceptions").first.fetch("eventId")
+  end
+
   def test_failed_delivery_keeps_events_queued_for_retry
     collector = FakeCollector.new(
       [

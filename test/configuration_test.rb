@@ -5,6 +5,7 @@ class ConfigurationTest < Minitest::Test
     config = AtlasRails::Configuration.from_env(
       {
         "ATLAS_COLLECTOR_URL" => "http://collector.test",
+        "ATLAS_DSN" => "https://installation:secret@gateway.test/api/ingest/exceptions",
         "ATLAS_SERVICE_NAME" => "checkout-api",
         "ATLAS_SERVICE_NAMESPACE" => "commerce",
         "ATLAS_DEPLOYMENT_ENVIRONMENT" => "staging",
@@ -17,6 +18,7 @@ class ConfigurationTest < Minitest::Test
     )
 
     assert_equal "http://collector.test", config.collector_url
+    assert_equal "https://installation:secret@gateway.test/api/ingest/exceptions", config.dsn
     assert_equal "checkout-api", config.service_name
     assert_equal "commerce", config.service_namespace
     assert_equal "staging", config.deployment_environment
@@ -27,7 +29,7 @@ class ConfigurationTest < Minitest::Test
     assert config.enabled?
   end
 
-  def test_defaults_collector_url_queue_timeout_and_disabled_flag
+  def test_defaults_queue_timeout_and_disabled_flag
     config = AtlasRails::Configuration.from_env(
       {
         "ATLAS_SERVICE_NAME" => "checkout-api",
@@ -35,7 +37,8 @@ class ConfigurationTest < Minitest::Test
       }
     )
 
-    assert_equal "http://127.0.0.1:4319", config.collector_url
+    assert_nil config.collector_url
+    assert_nil config.dsn
     assert_equal 5_000, config.timeout_ms
     assert_equal 100, config.max_queue_size
     refute config.enabled?
@@ -71,6 +74,17 @@ class ConfigurationTest < Minitest::Test
     end
 
     assert_includes error.message, "ATLAS_SERVICE_NAME"
+    assert_includes error.message, "ATLAS_DSN or ATLAS_COLLECTOR_URL"
+  end
+
+  def test_validate_accepts_direct_dsn_configuration
+    config = AtlasRails::Configuration.new(
+      dsn: "https://installation:secret@gateway.test/api/ingest/exceptions",
+      service_name: "checkout-api"
+    )
+
+    assert config.configured?
+    assert_same config, config.validate!
   end
 
   def test_service_context_uses_collector_envelope_keys
