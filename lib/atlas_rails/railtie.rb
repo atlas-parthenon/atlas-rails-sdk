@@ -40,5 +40,11 @@ module AtlasRails
         AtlasRails::ActiveJobInstrumentation.install!(self)
       end
     end
+
+    initializer "atlas_rails.browser_rum_helper", after: "atlas_rails.configure" do
+      ActiveSupport.on_load(:action_view) do
+        include AtlasRails::BrowserRumHelper
+      end
+    end
   end
 end

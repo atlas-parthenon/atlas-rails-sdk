@@ -52,6 +52,10 @@ class RailtieTest < Minitest::Test
     result = JSON.parse(stdout)
     assert_equal "rails-integration", result.fetch("service_name")
     assert result.fetch("middleware_installed")
+    assert result.fetch("browser_rum_helper_installed")
+    assert_equal "rum_pk_rails_boot", result.fetch("browser_rum_config").fetch("publicKey")
+    assert_equal "https://atlas.test", result.fetch("browser_rum_config").fetch("gatewayUrl")
+    assert_includes result.fetch("browser_rum_config_tag"), "type=\"application/json\""
     assert_equal "controller failed", result.fetch("request_exception").fetch("message")
     assert_equal "rails-boot-smoke-unhandled", result.fetch("request_exception").fetch("eventId")
     assert_equal "rails-boot-smoke", result.fetch("request_exception").fetch("attributes").fetch("atlas.smoke_id")

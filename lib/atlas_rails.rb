@@ -7,6 +7,7 @@ require "atlas_rails/transport"
 require "atlas_rails/client"
 require "atlas_rails/rack_middleware"
 require "atlas_rails/active_job_instrumentation"
+require "atlas_rails/browser_rum_helper"
 
 module AtlasRails
   class << self

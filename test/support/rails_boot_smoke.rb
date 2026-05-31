@@ -21,9 +21,16 @@ class RailsSmokeApp < Rails::Application
   config.active_job.queue_adapter = :inline
   config.atlas.service_name = "rails-integration"
   config.atlas.collector_url = "http://collector.test"
+  config.atlas.browser_rum_enabled = true
+  config.atlas.browser_rum_public_key = "rum_pk_rails_boot"
+  config.atlas.browser_rum_gateway_url = "https://atlas.test"
 end
 
 class SmokeController < ActionController::Base
+  def rum
+    render inline: "<%= atlas_browser_rum_config_tag %>"
+  end
+
   def boom
     request.env["atlas.exception_attributes"] = {
       "atlas.smoke_id" => "rails-boot-smoke",
@@ -57,6 +64,7 @@ RailsSmokeApp.initialize!
 
 RailsSmokeApp.routes.draw do
   get "/boom", to: "smoke#boom"
+  get "/rum", to: "smoke#rum"
 end
 
 begin
@@ -74,10 +82,16 @@ end
 envelopes = AtlasRails.client.queue.to_a
 request_exception = envelopes.find { |envelope| envelope.fetch("message") == "controller failed" }
 job_exception = envelopes.find { |envelope| envelope.fetch("message") == "job failed" }
+rum_response = Rack::MockRequest.new(RailsSmokeApp).get("/rum")
+rum_config_json = rum_response.body.match(%r{<script type="application/json" id="atlas-browser-rum-config">(.*)</script>}m)[1]
+rum_config = JSON.parse(rum_config_json)
 
 payload = {
   service_name: AtlasRails.configuration.service_name,
   middleware_installed: RailsSmokeApp.middleware.any? { |entry| entry.klass == AtlasRails::RackMiddleware },
+  browser_rum_helper_installed: SmokeController.helpers.respond_to?(:atlas_browser_rum_config_tag),
+  browser_rum_config: rum_config,
+  browser_rum_config_tag: rum_response.body,
   request_exception: request_exception,
   job_exception: job_exception
 }
