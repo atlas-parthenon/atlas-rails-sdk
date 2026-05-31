@@ -75,11 +75,19 @@ repeat = positive_integer(args["repeat"] || "2", "--repeat")
 rails_smoke = File.expand_path("rails-smoke", __dir__)
 env = ENV.to_h.merge("SMOKE_ID" => smoke_id)
 env.delete("ATLAS_RAILS_SMOKE_SKIP_FLUSH")
+browser_rum_enabled = env["ATLAS_BROWSER_RUM_PUBLIC_KEY"].to_s.strip != "" && env["ATLAS_BROWSER_RUM_GATEWAY_URL"].to_s.strip != ""
+env["ATLAS_RAILS_SMOKE_BROWSER_RUM"] = "true" if browser_rum_enabled
 
 smoke_results = repeat.times.map do
   parse_json_or_raw(run_command(env, [RbConfig.ruby, rails_smoke, "--smoke-id=#{smoke_id}"]))
 end
-assertion = run_command(env, ["pnpm", "fixture:rails:assert", "--", "--smoke-id=#{smoke_id}"], chdir: atlas_repo)
+assertion_command = ["pnpm", "fixture:rails:assert", "--", "--smoke-id=#{smoke_id}"]
+if browser_rum_enabled
+  assertion_command << "--browser-rum"
+  assertion_command << "--browser-public-key=#{env.fetch("ATLAS_BROWSER_RUM_PUBLIC_KEY")}"
+  assertion_command << "--browser-origin=#{env["ATLAS_BROWSER_RUM_ORIGIN"] || "http://rails-fixture.test"}"
+end
+assertion = run_command(env, assertion_command, chdir: atlas_repo)
 
 puts JSON.pretty_generate(
   {

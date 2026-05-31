@@ -1,6 +1,8 @@
 require "json"
 require "logger"
+require "net/http"
 require "rack/mock"
+require "uri"
 require "action_controller/railtie"
 require "active_job/railtie"
 require "atlas_rails"
@@ -14,8 +16,10 @@ module AtlasRailsSmoke
     results = {
       "unhandled" => trigger_unhandled(request, smoke_id),
       "handled" => trigger_handled(request, smoke_id),
-      "active_job" => trigger_active_job(request, smoke_id)
+      "active_job" => trigger_active_job(request, smoke_id),
+      "browser_rum_config" => trigger_browser_rum_config(request)
     }
+    results["browser_rum"] = trigger_browser_rum(smoke_id) if browser_rum_smoke_enabled? && flush
     queued_exceptions = AtlasRails.client.queue.to_a
 
     AtlasRails.flush if flush
@@ -37,6 +41,7 @@ module AtlasRailsSmoke
       post "/atlas-smoke/unhandled", to: "atlas_rails_smoke#unhandled"
       post "/atlas-smoke/handled", to: "atlas_rails_smoke#handled"
       post "/atlas-smoke/job", to: "atlas_rails_smoke#job"
+      get "/atlas-smoke/rum-config", to: "atlas_rails_smoke#rum_config"
     end
     @initialized = true
   end
@@ -64,6 +69,77 @@ module AtlasRailsSmoke
       "status" => response.status
     }
   end
+
+  def trigger_browser_rum_config(request)
+    response = request.get("/atlas-smoke/rum-config")
+    json = response.body[%r{<script type="application/json" id="atlas-browser-rum-config">(.*)</script>}m, 1]
+    config = json ? JSON.parse(json) : {}
+    dsn = ENV["ATLAS_DSN"]
+    contains_dsn = response.body.include?("ATLAS_DSN") || (dsn ? response.body.include?(dsn) : false)
+    raise "Browser RUM config rendered server DSN" if contains_dsn
+
+    {
+      "status" => response.status,
+      "configured" => !config.empty?,
+      "config" => config,
+      "contains_dsn" => contains_dsn
+    }
+  end
+
+  def trigger_browser_rum(smoke_id)
+    configuration = AtlasRails.configuration
+    unless configuration.browser_rum_configured?
+      raise "Browser RUM smoke requires ATLAS_BROWSER_RUM_ENABLED, ATLAS_BROWSER_RUM_PUBLIC_KEY, ATLAS_BROWSER_RUM_GATEWAY_URL, and ATLAS_SERVICE_NAME"
+    end
+
+    uri = URI("#{configuration.browser_rum_gateway_url}/api/ingest/browser-events")
+    session_id = "rails-rum-#{smoke_id}"
+    request = Net::HTTP::Post.new(uri)
+    request["content-type"] = "application/json"
+    request["origin"] = browser_rum_origin
+    request.body = JSON.generate(
+      publicKey: configuration.browser_rum_public_key,
+      session: {
+        sessionId: session_id,
+        initialPath: "/atlas-smoke/rum-config",
+        metadata: {
+          "atlas.smoke_id": smoke_id,
+          "atlas.smoke.source": "atlas-rails-sdk"
+        }
+      },
+      events: [
+        {
+          type: "pageview",
+          path: "/atlas-smoke/rum-config",
+          payload: {
+            "atlas.smoke_id": smoke_id,
+            "atlas.smoke.scenario": "browser_rum"
+          }
+        }
+      ]
+    )
+    response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 5, read_timeout: 5) do |http|
+      http.request(request)
+    end
+
+    unless response.code.to_i == 202
+      raise "Browser RUM smoke failed with #{response.code}: #{response.body}"
+    end
+
+    {
+      "status" => response.code.to_i,
+      "session_id" => session_id,
+      "origin" => browser_rum_origin
+    }
+  end
+
+  def browser_rum_smoke_enabled?
+    ENV["ATLAS_RAILS_SMOKE_BROWSER_RUM"] == "true" || AtlasRails.configuration.browser_rum_configured?
+  end
+
+  def browser_rum_origin
+    ENV["ATLAS_BROWSER_RUM_ORIGIN"] || "http://rails-fixture.test"
+  end
 end
 
 class RailsFixtureApp < Rails::Application
@@ -82,11 +158,24 @@ class RailsFixtureApp < Rails::Application
   config.atlas.deployment_environment = ENV.fetch("ATLAS_DEPLOYMENT_ENVIRONMENT", Rails.env)
   config.atlas.release = ENV["ATLAS_RELEASE_VERSION"]
   config.atlas.commit_sha = ENV["ATLAS_COMMIT_SHA"]
+  config.atlas.browser_rum_enabled = ENV.fetch("ATLAS_BROWSER_RUM_ENABLED", "false") == "true"
+  config.atlas.browser_rum_public_key = ENV["ATLAS_BROWSER_RUM_PUBLIC_KEY"]
+  config.atlas.browser_rum_gateway_url = ENV["ATLAS_BROWSER_RUM_GATEWAY_URL"]
+  config.atlas.browser_rum_sample_rate = ENV["ATLAS_BROWSER_RUM_SAMPLE_RATE"] if ENV["ATLAS_BROWSER_RUM_SAMPLE_RATE"]
+  config.atlas.browser_rum_replay_enabled = ENV.fetch("ATLAS_BROWSER_RUM_REPLAY_ENABLED", "false") == "true"
+  config.atlas.browser_rum_replay_sample_rate = ENV["ATLAS_BROWSER_RUM_REPLAY_SAMPLE_RATE"] if ENV["ATLAS_BROWSER_RUM_REPLAY_SAMPLE_RATE"]
+  config.atlas.browser_rum_mask_selectors = ENV["ATLAS_BROWSER_RUM_MASK_SELECTORS"] if ENV["ATLAS_BROWSER_RUM_MASK_SELECTORS"]
+  config.atlas.browser_rum_block_selectors = ENV["ATLAS_BROWSER_RUM_BLOCK_SELECTORS"] if ENV["ATLAS_BROWSER_RUM_BLOCK_SELECTORS"]
+  config.atlas.browser_rum_ignore_selectors = ENV["ATLAS_BROWSER_RUM_IGNORE_SELECTORS"] if ENV["ATLAS_BROWSER_RUM_IGNORE_SELECTORS"]
 end
 
 class AtlasRailsSmokeController < ActionController::Base
   def healthz
     render plain: "ok"
+  end
+
+  def rum_config
+    render inline: "<%= atlas_browser_rum_config_tag %>"
   end
 
   def unhandled

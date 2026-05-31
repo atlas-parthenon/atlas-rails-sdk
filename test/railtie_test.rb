@@ -89,5 +89,34 @@ class RailtieTest < Minitest::Test
     assert_equal "Atlas Rails unhandled smoke local-smoke", result.fetch("results").fetch("unhandled").fetch("message")
     assert_equal 202, result.fetch("results").fetch("handled").fetch("status")
     assert_equal 202, result.fetch("results").fetch("active_job").fetch("status")
+    assert_equal false, result.fetch("results").fetch("browser_rum_config").fetch("configured")
+    assert_equal false, result.fetch("results").fetch("browser_rum_config").fetch("contains_dsn")
+  end
+
+  def test_smoke_runner_renders_browser_rum_config_without_exception_credentials
+    stdout, stderr, status = Open3.capture3(
+      {
+        "ATLAS_SERVICE_NAME" => "fixture",
+        "ATLAS_DSN" => "https://installation_123:ats_secret@gateway.test/api/ingest/exceptions",
+        "ATLAS_RAILS_SMOKE_SKIP_FLUSH" => "true",
+        "ATLAS_BROWSER_RUM_ENABLED" => "true",
+        "ATLAS_BROWSER_RUM_PUBLIC_KEY" => "rum_pk_smoke",
+        "ATLAS_BROWSER_RUM_GATEWAY_URL" => "https://atlas.example.com"
+      },
+      RbConfig.ruby,
+      "bin/rails-smoke",
+      "--smoke-id=local-rum-config-smoke",
+      chdir: File.expand_path("..", __dir__)
+    )
+
+    assert status.success?, stderr
+
+    result = JSON.parse(stdout)
+    config = result.fetch("results").fetch("browser_rum_config").fetch("config")
+    assert result.fetch("results").fetch("browser_rum_config").fetch("configured")
+    assert_equal false, result.fetch("results").fetch("browser_rum_config").fetch("contains_dsn")
+    assert_equal "rum_pk_smoke", config.fetch("publicKey")
+    refute config.to_s.include?("ats_secret")
+    refute config.to_s.include?("ATLAS_DSN")
   end
 end

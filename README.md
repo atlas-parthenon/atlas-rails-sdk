@@ -160,6 +160,7 @@ The repo includes an embedded Rails fixture runner that exercises:
 - an unhandled controller exception
 - a handled manual `capture_exception`
 - an ActiveJob perform exception
+- Browser RUM config rendering, and Browser RUM event ingest when public RUM env vars are present
 
 Start local Atlas gateway and worker from the Atlas repo, then provision fixture credentials:
 
@@ -169,7 +170,7 @@ docker compose up -d atlas-db atlas-gateway atlas-worker
 pnpm fixture:rails:provision
 ```
 
-Provisioning prints an `ATLAS_DSN` for direct gateway mode. If you use collector mode instead, start the collector with the printed collector exports.
+Provisioning prints an `ATLAS_DSN` for direct gateway mode and Browser RUM public-key env vars. If you use collector mode instead, start the collector with the printed collector exports.
 
 Collector mode:
 
@@ -183,7 +184,7 @@ In this SDK repo, use the printed Rails app exports and run the live smoke plus 
 ATLAS_REPO_PATH=/path/to/atlas bundle exec ruby bin/rails-atlas-smoke --smoke-id=local-smoke
 ```
 
-`bin/rails-atlas-smoke` runs the Rails fixture twice with the same stable event IDs, then runs `pnpm fixture:rails:assert -- --smoke-id=<id>` in the Atlas repo. That verifies raw exception rows, `telemetry.exception.received`, issue occurrences, projected issues, and duplicate prevention.
+`bin/rails-atlas-smoke` runs the Rails fixture twice with the same stable event IDs, then runs `pnpm fixture:rails:assert -- --smoke-id=<id>` in the Atlas repo. That verifies raw exception rows, `telemetry.exception.received`, issue occurrences, projected issues, and duplicate prevention. When `ATLAS_BROWSER_RUM_PUBLIC_KEY` and `ATLAS_BROWSER_RUM_GATEWAY_URL` are set, it also sends one Browser RUM pageview and verifies `browser_sessions` and `browser_events` rows.
 
 You can also run each step manually:
 
@@ -201,6 +202,12 @@ Each exception carries `atlas.smoke_id`, so Atlas can verify ingest and projecti
 
 ```sh
 pnpm fixture:rails:assert -- --smoke-id=local-smoke
+```
+
+Browser RUM can be asserted separately:
+
+```sh
+pnpm fixture:rails:assert -- --smoke-id=local-smoke --browser-rum --no-exceptions --browser-public-key=$ATLAS_BROWSER_RUM_PUBLIC_KEY --browser-origin=$ATLAS_BROWSER_RUM_ORIGIN
 ```
 
 For a local SDK-only check that does not contact the collector:

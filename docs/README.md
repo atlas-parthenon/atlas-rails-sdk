@@ -34,7 +34,9 @@ Revisit a bundled asset only in a separate scope that covers Sprockets, Propshaf
 - `handled`: controller manually calls `AtlasRails.capture_exception`
 - `active_job`: controller runs an inline ActiveJob that raises
 
-The boot smoke in `test/support/rails_boot_smoke.rb` also renders `atlas_browser_rum_config_tag` through the Railtie-registered ActionView helper. `test/browser_rum_helper_test.rb` covers disabled state, missing config, JSON escaping, browser SDK option shape, release/commit metadata, privacy selectors, and credential exclusion.
+The smoke fixture also renders `atlas_browser_rum_config_tag`. When `ATLAS_RAILS_SMOKE_BROWSER_RUM=true` or Browser RUM is fully configured, it sends one minimal browser pageview batch to `/api/ingest/browser-events` using `ATLAS_BROWSER_RUM_PUBLIC_KEY`, `ATLAS_BROWSER_RUM_GATEWAY_URL`, and `ATLAS_BROWSER_RUM_ORIGIN`.
+
+The boot smoke in `test/support/rails_boot_smoke.rb` renders `atlas_browser_rum_config_tag` through the Railtie-registered ActionView helper. `test/browser_rum_helper_test.rb` covers disabled state, missing config, JSON escaping, browser SDK option shape, release/commit metadata, privacy selectors, and credential exclusion.
 
 All three scenarios use stable event IDs and include `atlas.smoke_id` in attributes. A live Atlas smoke is complete when the Rails fixture has been sent to Atlas and Atlas has verified persisted/projected state:
 
@@ -47,6 +49,8 @@ ATLAS_REPO_PATH=/path/to/atlas bundle exec ruby bin/rails-atlas-smoke --smoke-id
 ```sh
 pnpm fixture:rails:assert -- --smoke-id=local-smoke
 ```
+
+If Browser RUM env vars are present, `bin/rails-atlas-smoke` adds `--browser-rum`, `--browser-public-key`, and `--browser-origin` to the Atlas assertion. Use `--no-exceptions --browser-rum --browser-public-key=<key> --browser-origin=<origin>` with `pnpm fixture:rails:assert` to validate Browser RUM rows separately.
 
 Run:
 
