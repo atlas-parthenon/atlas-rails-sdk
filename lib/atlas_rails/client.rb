@@ -6,7 +6,7 @@ module AtlasRails
       @configuration = configuration
       @configuration.validate!
       @queue = BatchQueue.new(max_size: @configuration.max_queue_size)
-      return unless @configuration.enabled?
+      return unless @configuration.exception_monitoring_enabled?
 
       @normalizer = ExceptionNormalizer.new(@configuration)
       @transport = Transport.new(
@@ -19,7 +19,7 @@ module AtlasRails
     end
 
     def capture_exception(error, attributes: {}, event_id: nil)
-      return nil unless @configuration.enabled?
+      return nil unless @configuration.exception_monitoring_enabled?
       raise StandardError, "AtlasRails client has shut down" if @shutdown
 
       envelope = @normalizer.normalize(error, attributes: attributes, event_id: event_id)
@@ -28,7 +28,7 @@ module AtlasRails
     end
 
     def flush
-      return true unless @configuration.enabled?
+      return true unless @configuration.exception_monitoring_enabled?
 
       exceptions = @queue.drain
       if exceptions.empty?

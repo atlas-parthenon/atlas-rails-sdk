@@ -30,7 +30,7 @@ module AtlasRails
     end
 
     def configured?
-      configuration.enabled? && configuration.configured?
+      configuration.exception_monitoring_enabled? && configuration.configured?
     end
 
     def capture_exception(error, attributes: {}, event_id: nil)

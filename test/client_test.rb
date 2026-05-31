@@ -121,6 +121,23 @@ class ClientTest < Minitest::Test
     assert_empty collector.calls
   end
 
+  def test_exception_monitoring_disabled_client_is_inert
+    collector = FakeCollector.new
+    client = AtlasRails::Client.new(
+      AtlasRails::Configuration.new(
+        exception_monitoring_enabled: false,
+        browser_rum_enabled: true,
+        browser_rum_public_key: "rum_pk_123",
+        service_name: "checkout-api",
+        http_adapter: collector
+      )
+    )
+
+    assert_nil client.capture_exception(StandardError.new("boom"))
+    assert client.flush
+    assert_empty collector.calls
+  end
+
   def test_shutdown_flushes_and_rejects_later_capture
     collector = FakeCollector.new(
       [

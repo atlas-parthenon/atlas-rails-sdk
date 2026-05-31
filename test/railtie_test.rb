@@ -14,6 +14,15 @@ class RailtieTest < Minitest::Test
       service_namespace: "commerce",
       release: "2026.05.03",
       commit_sha: "abc123",
+      browser_rum_enabled: true,
+      browser_rum_public_key: "rum_pk_override",
+      browser_rum_gateway_url: "https://atlas.test",
+      browser_rum_sample_rate: 120,
+      browser_rum_replay_enabled: "true",
+      browser_rum_replay_sample_rate: "-1",
+      browser_rum_mask_selectors: ".email, [data-private]",
+      browser_rum_block_selectors: [".payment"],
+      browser_rum_ignore_selectors: ".debug",
       max_queue_size: 25
     )
 
@@ -22,6 +31,15 @@ class RailtieTest < Minitest::Test
     assert_equal "test", config.deployment_environment
     assert_equal "2026.05.03", config.release
     assert_equal "abc123", config.commit_sha
+    assert config.browser_rum_enabled?
+    assert_equal "rum_pk_override", config.browser_rum_public_key
+    assert_equal "https://atlas.test", config.browser_rum_gateway_url
+    assert_equal 100, config.browser_rum_sample_rate
+    assert config.browser_rum_replay_enabled
+    assert_equal 0, config.browser_rum_replay_sample_rate
+    assert_equal [".email", "[data-private]"], config.browser_rum_mask_selectors
+    assert_equal [".payment"], config.browser_rum_block_selectors
+    assert_equal [".debug"], config.browser_rum_ignore_selectors
     assert_equal 25, config.max_queue_size
   end
 
