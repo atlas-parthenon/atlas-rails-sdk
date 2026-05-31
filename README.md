@@ -1,8 +1,8 @@
 # Atlas Rails SDK
 
-`atlas-rails-sdk` sends exception telemetry from Rails and Ruby code to Atlas.
+`atlas-rails-sdk` sends exception telemetry from Rails and Ruby code to Atlas and can render Browser RUM configuration for Rails layouts.
 
-By default the Rails process reads `ATLAS_DSN`, strips credentials from the request URL, and sends normalized exception envelopes directly to Atlas gateway `POST /api/ingest/exceptions` with SDK installation credentials in headers. A local collector remains available as an explicit advanced deployment mode.
+Server exceptions and Browser RUM use different credentials. The Rails process reads `ATLAS_DSN`, strips credentials from the request URL, and sends normalized exception envelopes directly to Atlas gateway `POST /api/ingest/exceptions` with SDK installation credentials in headers. Browser RUM uses `ATLAS_BROWSER_RUM_PUBLIC_KEY` and never exposes the server exception DSN to browser code. A local collector remains available as an explicit advanced exception deployment mode.
 
 ## Install
 
@@ -14,7 +14,7 @@ gem "atlas-rails-sdk"
 bundle install
 ```
 
-## Configure
+## Configure Server Exceptions
 
 Required in the Rails app:
 
@@ -31,6 +31,7 @@ ATLAS_DEPLOYMENT_ENVIRONMENT=development
 ATLAS_RELEASE_VERSION=2026.05.03
 ATLAS_COMMIT_SHA=abc123
 ATLAS_SDK_ENABLED=true
+ATLAS_EXCEPTION_MONITORING_ENABLED=true
 ATLAS_TIMEOUT_MS=5000
 ATLAS_MAX_QUEUE_SIZE=100
 ```
@@ -66,6 +67,50 @@ end
 ```
 
 When Rails is present, the Railtie installs request and ActiveJob exception capture after configuration.
+
+## Configure Browser RUM
+
+Browser RUM is optional. The Rails SDK renders inert JSON config for pages, then your JavaScript initializes `@atlas/sdk-browser`. Browser telemetry is sent from the browser to Atlas with a public RUM key; it does not use `ATLAS_DSN`.
+
+```sh
+ATLAS_SERVICE_NAME=checkout-api
+ATLAS_BROWSER_RUM_ENABLED=true
+ATLAS_BROWSER_RUM_PUBLIC_KEY=rum_pk_...
+ATLAS_BROWSER_RUM_GATEWAY_URL=https://atlas.example.com
+ATLAS_BROWSER_RUM_SAMPLE_RATE=100
+ATLAS_BROWSER_RUM_REPLAY_ENABLED=false
+ATLAS_BROWSER_RUM_REPLAY_SAMPLE_RATE=1
+ATLAS_BROWSER_RUM_MASK_SELECTORS=.email,[data-private]
+ATLAS_BROWSER_RUM_BLOCK_SELECTORS=.payment
+ATLAS_BROWSER_RUM_IGNORE_SELECTORS=.atlas-ignore
+```
+
+Install the browser SDK in the JavaScript app that owns your Rails frontend bundle:
+
+```sh
+pnpm add @atlas/sdk-browser
+```
+
+Render the config tag from a layout:
+
+```erb
+<%= atlas_browser_rum_config_tag %>
+```
+
+Then initialize the browser SDK from your application JavaScript:
+
+```ts
+import { createAtlasBrowserClient } from "@atlas/sdk-browser";
+
+const element = document.getElementById("atlas-browser-rum-config");
+const config = element ? JSON.parse(element.textContent || "{}") : null;
+
+if (config?.publicKey) {
+  createAtlasBrowserClient(config);
+}
+```
+
+Replay is disabled by default. The browser SDK supports replay only when application JavaScript supplies a replay recorder adapter; this gem does not ship a vendored browser bundle or recorder.
 
 ## Manual Capture
 
@@ -163,6 +208,8 @@ For a local SDK-only check that does not contact the collector:
 ```sh
 ATLAS_SERVICE_NAME=fixture ATLAS_DSN=https://installation:secret@gateway.test/api/ingest/exceptions ATLAS_RAILS_SMOKE_SKIP_FLUSH=true bundle exec ruby bin/rails-smoke --smoke-id=local-smoke
 ```
+
+The Rails boot smoke also renders `atlas_browser_rum_config_tag` and asserts that the browser config contains only public RUM settings.
 
 ## Envelope Contract
 
