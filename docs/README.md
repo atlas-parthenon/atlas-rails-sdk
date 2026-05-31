@@ -20,6 +20,12 @@ Browser RUM configuration lives in `lib/atlas_rails/configuration.rb`, `lib/atla
 
 Replay remains an application JavaScript concern. The Rails SDK only passes replay flags/selectors through config; it does not ship a browser bundle, rrweb adapter, replay recorder, or replay object storage integration.
 
+## Browser Bundle Decision
+
+V1 is config-only. Rails apps install `@atlas/sdk-browser` in their JavaScript bundle and use `atlas_browser_rum_config_tag` to pass public config from Rails to that bundle. Do not vendor `@atlas/sdk-browser`, rrweb, or a generated browser asset into this gem in this scope.
+
+Revisit a bundled asset only in a separate scope that covers Sprockets, Propshaft, importmap, jsbundling, CSP, browser SDK versioning, and replay-recorder startup tests.
+
 ## Smoke Fixture
 
 `bin/rails-smoke` runs the embedded fixture in `smoke/rails_fixture.rb` with three scenarios:
